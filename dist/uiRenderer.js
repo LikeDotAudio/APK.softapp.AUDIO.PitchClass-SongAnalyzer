@@ -1,9 +1,6 @@
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.UiRenderer = exports.METRICS = void 0;
-const chromagram_js_1 = require("./chromagram.js");
-const assayEngine_js_1 = require("./assayEngine.js");
-exports.METRICS = [
+import { PITCH_CLASSES } from './chromagram.js';
+import { dbTxt, hzTxt, signedTxt, flatTxt } from './assayEngine.js';
+export const METRICS = [
     { k: "peak", label: "Peak", note: "loudest single sample" },
     { k: "rms", label: "RMS level", note: "average energy" },
     { k: "crest", label: "Crest factor", note: "how far peaks sit above the average" },
@@ -13,7 +10,7 @@ exports.METRICS = [
     { k: "tempo", label: "Tempo", note: "pulse found in the onset envelope" },
     { k: "key", label: "Key", note: "pitch-class profile against key templates" }
 ];
-class UiRenderer {
+export class UiRenderer {
     headlineEl;
     mrowsEl;
     chromaBarsEl;
@@ -28,7 +25,7 @@ class UiRenderer {
     }
     initTableAndChromagram() {
         this.mrowsEl.innerHTML = '';
-        exports.METRICS.forEach(m => {
+        METRICS.forEach(m => {
             const tr = document.createElement('tr');
             tr.innerHTML = `
                 <td class="m"><b>${m.label}</b><span>${m.note}</span></td>
@@ -52,7 +49,7 @@ class UiRenderer {
                     <div class="fill" id="chroma-fill-${i}"></div>
                     <div class="mark" id="chroma-mark-${i}"></div>
                 </div>
-                <span class="lab">${chromagram_js_1.PITCH_CLASSES[i]}</span>
+                <span class="lab">${PITCH_CLASSES[i]}</span>
             `;
             this.chromaBarsEl.appendChild(d);
         }
@@ -65,13 +62,13 @@ class UiRenderer {
         if (source) {
             const keyStr = source.key ? source.key.name : "unknown key";
             const bpmStr = source.tempo ? `${Math.round(source.tempo.bpm)} BPM` : "unpitched tempo";
-            const centStr = (0, assayEngine_js_1.hzTxt)(source.cent);
-            const flatStr = (0, assayEngine_js_1.flatTxt)(source.flat);
-            const corrStr = (0, assayEngine_js_1.signedTxt)(source.corr, 2);
+            const centStr = hzTxt(source.cent);
+            const flatStr = flatTxt(source.flat);
+            const corrStr = signedTxt(source.corr, 2);
             let sentence = `The audio reads <em>${keyStr}</em> · ${bpmStr} · centroid ${centStr}.`;
             if (probe && !probe.silent) {
                 const probeKeyStr = probe.key ? probe.key.name : "unknown key";
-                sentence += ` The probe reads <em>${probeKeyStr}</em> — flatness ${flatStr} → ${(0, assayEngine_js_1.flatTxt)(probe.flat)}, correlation ${corrStr} → ${(0, assayEngine_js_1.signedTxt)(probe.corr, 2)}.`;
+                sentence += ` The probe reads <em>${probeKeyStr}</em> — flatness ${flatStr} → ${flatTxt(probe.flat)}, correlation ${corrStr} → ${signedTxt(probe.corr, 2)}.`;
             }
             else {
                 sentence += ` Spectral flatness ${flatStr}, stereo correlation ${corrStr}.`;
@@ -82,23 +79,23 @@ class UiRenderer {
             this.headlineEl.innerHTML = "Load an audio file or start live microphone probe to measure song pitch classes, key, tempo and spectral metrics.";
         }
         // Update Table Rows
-        exports.METRICS.forEach(m => {
+        METRICS.forEach(m => {
             const cell = this.metricCells[m.k];
             let sv = "—";
             let dv = "—";
             if (source) {
                 if (m.k === "peak")
-                    sv = (0, assayEngine_js_1.dbTxt)(source.peak);
+                    sv = dbTxt(source.peak);
                 else if (m.k === "rms")
-                    sv = (0, assayEngine_js_1.dbTxt)(source.rms);
+                    sv = dbTxt(source.rms);
                 else if (m.k === "crest")
                     sv = isFinite(source.crest) ? `${source.crest.toFixed(1)} dB` : "—";
                 else if (m.k === "cent")
-                    sv = (0, assayEngine_js_1.hzTxt)(source.cent);
+                    sv = hzTxt(source.cent);
                 else if (m.k === "flat")
-                    sv = (0, assayEngine_js_1.flatTxt)(source.flat);
+                    sv = flatTxt(source.flat);
                 else if (m.k === "corr")
-                    sv = source.stereo ? (0, assayEngine_js_1.signedTxt)(source.corr, 2) : "mono";
+                    sv = source.stereo ? signedTxt(source.corr, 2) : "mono";
                 else if (m.k === "tempo")
                     sv = source.tempo ? `${Math.round(source.tempo.bpm)} BPM` : "none found";
                 else if (m.k === "key")
@@ -107,17 +104,17 @@ class UiRenderer {
             const liveProbe = probe && !probe.silent;
             if (liveProbe && probe) {
                 if (m.k === "peak")
-                    dv = (0, assayEngine_js_1.dbTxt)(probe.peak);
+                    dv = dbTxt(probe.peak);
                 else if (m.k === "rms")
-                    dv = (0, assayEngine_js_1.dbTxt)(probe.rms);
+                    dv = dbTxt(probe.rms);
                 else if (m.k === "crest")
                     dv = isFinite(probe.crest) ? `${probe.crest.toFixed(1)} dB` : "—";
                 else if (m.k === "cent")
-                    dv = (0, assayEngine_js_1.hzTxt)(probe.cent);
+                    dv = hzTxt(probe.cent);
                 else if (m.k === "flat")
-                    dv = (0, assayEngine_js_1.flatTxt)(probe.flat);
+                    dv = flatTxt(probe.flat);
                 else if (m.k === "corr")
-                    dv = (0, assayEngine_js_1.signedTxt)(probe.corr, 2);
+                    dv = signedTxt(probe.corr, 2);
                 else if (m.k === "tempo")
                     dv = "live";
                 else if (m.k === "key")
@@ -182,4 +179,3 @@ class UiRenderer {
         }
     }
 }
-exports.UiRenderer = UiRenderer;

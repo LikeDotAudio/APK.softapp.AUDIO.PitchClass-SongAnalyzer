@@ -1,7 +1,4 @@
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.detectTempo = detectTempo;
-function detectTempo(flux, frameRate) {
+export function detectTempo(flux, frameRate) {
     const n = flux.length;
     if (n < 80 || !isFinite(frameRate))
         return null;

@@ -1,7 +1,4 @@
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.FastFourierTransform = void 0;
-class FastFourierTransform {
+export class FastFourierTransform {
     n;
     rev;
     cos;
@@ -61,4 +58,3 @@ class FastFourierTransform {
         }
     }
 }
-exports.FastFourierTransform = FastFourierTransform;

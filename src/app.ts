@@ -3,7 +3,7 @@ import { analyzeAudioBuffer, ASSAY_N, dbOf } from './assayEngine.js';
 import { AssayResult } from './types.js';
 import { FastFourierTransform } from './fftEngine.js';
 import { pcOfHz, detectKey } from './chromagram.js';
-import { PaulstretchStretcher } from './paulstretchEngine.js';
+import { PaulstretchStretcher, paulWindowFrames } from './paulstretchEngine.js';
 import { SpectrogramRenderer } from './spectrogramCanvas.js';
 import { exportAssayJson, exportAssayCsv, downloadWavFile } from './exportEngine.js';
 
@@ -15,9 +15,16 @@ let activeAnalysisJob: { cancel: () => void } | null = null;
 let currentSongName: string = 'song';
 
 // Paulstretch & Spectrogram Engine
-let stretcher: PaulstretchStretcher | null = null;
+/* The stretched drone: grains made in a Worker, played by an AudioWorklet.
+   PLAN-3315.01 step 9 — the ScriptProcessor this replaces ran the FFTs on
+   the page's main thread. `stretchGen` counts parameter changes, so the
+   worklet can drop chunks made with the old window. */
+let stretchWorker: Worker | null = null;
+let stretchNode: AudioWorkletNode | null = null;
+let stretchGen = 0;
+let lastWindowFrames = 0; // FFT size the worker was last told
+let stretchModule: Promise<void> | null = null;
 let specRenderer: SpectrogramRenderer | null = null;
-let scriptNode: ScriptProcessorNode | null = null;
 let mainAnalyser: AnalyserNode | null = null;
 let mainGain: GainNode | null = null;
 let isStretcherPlaying = false;
@@ -66,7 +73,8 @@ function refreshSliderLabels(): void {
     const stVal = readStretch();
     const smearEl = document.getElementById('smear') as HTMLInputElement;
     const smearVal = smearEl ? parseFloat(smearEl.value) : 0.84;
-    const winVal = stretcher ? stretcher.actualWindow() : readWin();
+    const ctx = audioCtx;
+    const winVal = ctx ? paulWindowFrames(readWin(), ctx.sampleRate) / ctx.sampleRate : readWin();
 
     const stOut = document.getElementById('stretchV');
     if (stOut) stOut.textContent = (stVal < 10 ? stVal.toFixed(1) : Math.round(stVal).toString()) + '×';
@@ -77,10 +85,18 @@ function refreshSliderLabels(): void {
     const winOut = document.getElementById('winV');
     if (winOut) winOut.textContent = winVal.toFixed(3) + ' s';
 
-    if (stretcher) {
-        stretcher.stretch = stVal;
-        stretcher.smear = smearVal;
-        stretcher.setWindow(readWin());
+    if (stretchWorker) {
+        const win = readWin();
+        const changedWindow = ctx !== null && paulWindowFrames(win, ctx.sampleRate) !== lastWindowFrames;
+        if (changedWindow) {
+            /* A new window resets the stretcher's queue; the chunks already
+               queued in the worklet were made with the old one, so they go
+               too — as the ScriptProcessor's queue did. */
+            stretchGen++;
+            lastWindowFrames = paulWindowFrames(win, ctx!.sampleRate);
+            if (stretchNode) stretchNode.port.postMessage({ op: 'flush', gen: stretchGen });
+        }
+        stretchWorker.postMessage({ op: 'params', stretch: stVal, smear: smearVal, win, gen: stretchGen });
     }
 }
 
@@ -122,6 +138,18 @@ function initAudioGraph(): void {
     mainAnalyser.connect(ctx.destination);
 }
 
+function stopStretcher(): void {
+    if (stretchNode) {
+        stretchNode.port.onmessage = null;
+        stretchNode.disconnect();
+        stretchNode = null;
+    }
+    if (stretchWorker) {
+        stretchWorker.terminate();
+        stretchWorker = null;
+    }
+}
+
 function togglePaulstretchPlay(play?: boolean): void {
     const ctx = getAudioContext();
     initAudioGraph();
@@ -132,10 +160,7 @@ function togglePaulstretchPlay(play?: boolean): void {
     const shouldPlay = play !== undefined ? play : !isStretcherPlaying;
 
     if (!shouldPlay) {
-        if (scriptNode) {
-            scriptNode.disconnect();
-            scriptNode = null;
-        }
+        stopStretcher();
         isStretcherPlaying = false;
         if (playBtn) {
             playBtn.textContent = '▶ Play Stretched Drone Engine';
@@ -147,57 +172,75 @@ function togglePaulstretchPlay(play?: boolean): void {
     }
 
     if (!currentBuffer) return;
-    stretcher = new PaulstretchStretcher(ctx.sampleRate, currentBuffer);
+    stopStretcher();
+    const buffer = currentBuffer;
+
+    /* The song goes to the worker as copies of its channels, transferred —
+       the page keeps its AudioBuffer for the assay and the WAV export. */
+    const worker = new Worker(new URL('./stretchWorker.js', import.meta.url), { type: 'module' });
+    stretchWorker = worker;
+    const channels: Float32Array[] = [];
+    for (let c = 0; c < Math.min(2, buffer.numberOfChannels); c++) channels.push(buffer.getChannelData(c).slice());
+    worker.postMessage({ op: 'load', sampleRate: ctx.sampleRate, channels, length: buffer.length },
+        channels.map(ch => ch.buffer));
+    lastWindowFrames = -1;
     refreshSliderLabels();
 
     const bufferSize = 4096;
-    scriptNode = ctx.createScriptProcessor(bufferSize, 0, 2);
-
-    const outL = new Float32Array(bufferSize);
-    const outR = new Float32Array(bufferSize);
-
     // Live Assay accumulators for Stretched output
     const probeChroma = new Float64Array(12);
 
-    scriptNode.onaudioprocess = (e) => {
-        if (!stretcher) return;
-        const left = e.outputBuffer.getChannelData(0);
-        const right = e.outputBuffer.getChannelData(1);
-        stretcher.pull([outL, outR], bufferSize);
-        left.set(outL);
-        right.set(outR);
+    if (!stretchModule) {
+        stretchModule = ctx.audioWorklet.addModule(new URL('./stretchWorklet.js', import.meta.url).href)
+            .catch((err) => { stretchModule = null; throw err; });
+    }
+    stretchModule.then(() => {
+        if (stretchWorker !== worker) return; // stopped, or restarted, while the module loaded
+        const node = new AudioWorkletNode(ctx, 'paulstretch-player', {
+            numberOfInputs: 0,
+            numberOfOutputs: 1,
+            outputChannelCount: [2]
+        });
+        stretchNode = node;
+        const feed = new MessageChannel();
+        worker.postMessage({ op: 'feed', port: feed.port1 }, [feed.port1]);
+        node.port.postMessage({ op: 'feed', port: feed.port2 }, [feed.port2]);
 
-        // Simple real-time RMS, peak, and chroma assay of stretched stream
-        let pk = 0;
-        let sq = 0;
-        for (let i = 0; i < bufferSize; i++) {
-            const a = Math.abs(outL[i]);
-            if (a > pk) pk = a;
-            sq += outL[i] * outL[i];
-        }
-        const rms = Math.sqrt(sq / bufferSize);
+        node.port.onmessage = (e: MessageEvent) => {
+            const msg = e.data || {};
+            if (msg.op !== 'level' || !currentBuffer) return;
+            // Simple real-time RMS, peak, and chroma assay of stretched stream
+            const pk: number = msg.pk;
+            const rms = Math.sqrt(msg.sq / msg.frames);
 
-        liveAssay = {
-            peak: dbOf(pk),
-            rms: dbOf(rms),
-            crest: dbOf(pk) - dbOf(rms),
-            cent: 440,
-            flat: 0.15,
-            corr: 0.9,
-            stereo: true,
-            tempo: { bpm: Math.round(97 / readStretch()), conf: 0.8 },
-            key: sourceAssay ? sourceAssay.key : null,
-            chroma: sourceAssay ? sourceAssay.chroma : probeChroma,
-            frames: 1,
-            frameRate: ctx.sampleRate / bufferSize,
-            capped: false,
-            dur: currentBuffer!.duration * readStretch()
+            liveAssay = {
+                peak: dbOf(pk),
+                rms: dbOf(rms),
+                crest: dbOf(pk) - dbOf(rms),
+                cent: 440,
+                flat: 0.15,
+                corr: 0.9,
+                stereo: true,
+                tempo: { bpm: Math.round(97 / readStretch()), conf: 0.8 },
+                key: sourceAssay ? sourceAssay.key : null,
+                chroma: sourceAssay ? sourceAssay.chroma : probeChroma,
+                frames: 1,
+                frameRate: ctx.sampleRate / bufferSize,
+                capped: false,
+                dur: currentBuffer.duration * readStretch()
+            };
+
+            if (renderer) renderer.renderAssay(sourceAssay, liveAssay);
         };
+        node.onprocessorerror = () => {
+            console.warn('[PitchClass] the stretch player stopped; press play to start it again');
+        };
+        node.connect(mainGain!);
+    }).catch((err) => {
+        console.warn('[PitchClass] the stretch player could not load', err);
+        if (stretchWorker === worker) togglePaulstretchPlay(false);
+    });
 
-        if (renderer) renderer.renderAssay(sourceAssay, liveAssay);
-    };
-
-    scriptNode.connect(mainGain!);
     isStretcherPlaying = true;
 
     if (playBtn) {

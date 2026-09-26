@@ -1,12 +1,10 @@
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-const uiRenderer_js_1 = require("./uiRenderer.js");
-const assayEngine_js_1 = require("./assayEngine.js");
-const fftEngine_js_1 = require("./fftEngine.js");
-const chromagram_js_1 = require("./chromagram.js");
-const paulstretchEngine_js_1 = require("./paulstretchEngine.js");
-const spectrogramCanvas_js_1 = require("./spectrogramCanvas.js");
-const exportEngine_js_1 = require("./exportEngine.js");
+import { UiRenderer } from './uiRenderer.js';
+import { analyzeAudioBuffer, ASSAY_N, dbOf } from './assayEngine.js';
+import { FastFourierTransform } from './fftEngine.js';
+import { pcOfHz, detectKey } from './chromagram.js';
+import { PaulstretchStretcher, paulWindowFrames } from './paulstretchEngine.js';
+import { SpectrogramRenderer } from './spectrogramCanvas.js';
+import { exportAssayJson, exportAssayCsv, downloadWavFile } from './exportEngine.js';
 let audioCtx = null;
 let currentBuffer = null;
 let sourceAssay = null;
@@ -14,9 +12,16 @@ let liveAssay = null;
 let activeAnalysisJob = null;
 let currentSongName = 'song';
 // Paulstretch & Spectrogram Engine
-let stretcher = null;
+/* The stretched drone: grains made in a Worker, played by an AudioWorklet.
+   PLAN-3315.01 step 9 — the ScriptProcessor this replaces ran the FFTs on
+   the page's main thread. `stretchGen` counts parameter changes, so the
+   worklet can drop chunks made with the old window. */
+let stretchWorker = null;
+let stretchNode = null;
+let stretchGen = 0;
+let lastWindowFrames = 0; // FFT size the worker was last told
+let stretchModule = null;
 let specRenderer = null;
-let scriptNode = null;
 let mainAnalyser = null;
 let mainGain = null;
 let isStretcherPlaying = false;
@@ -57,7 +62,8 @@ function refreshSliderLabels() {
     const stVal = readStretch();
     const smearEl = document.getElementById('smear');
     const smearVal = smearEl ? parseFloat(smearEl.value) : 0.84;
-    const winVal = stretcher ? stretcher.actualWindow() : readWin();
+    const ctx = audioCtx;
+    const winVal = ctx ? paulWindowFrames(readWin(), ctx.sampleRate) / ctx.sampleRate : readWin();
     const stOut = document.getElementById('stretchV');
     if (stOut)
         stOut.textContent = (stVal < 10 ? stVal.toFixed(1) : Math.round(stVal).toString()) + '×';
@@ -67,10 +73,19 @@ function refreshSliderLabels() {
     const winOut = document.getElementById('winV');
     if (winOut)
         winOut.textContent = winVal.toFixed(3) + ' s';
-    if (stretcher) {
-        stretcher.stretch = stVal;
-        stretcher.smear = smearVal;
-        stretcher.setWindow(readWin());
+    if (stretchWorker) {
+        const win = readWin();
+        const changedWindow = ctx !== null && paulWindowFrames(win, ctx.sampleRate) !== lastWindowFrames;
+        if (changedWindow) {
+            /* A new window resets the stretcher's queue; the chunks already
+               queued in the worklet were made with the old one, so they go
+               too — as the ScriptProcessor's queue did. */
+            stretchGen++;
+            lastWindowFrames = paulWindowFrames(win, ctx.sampleRate);
+            if (stretchNode)
+                stretchNode.port.postMessage({ op: 'flush', gen: stretchGen });
+        }
+        stretchWorker.postMessage({ op: 'params', stretch: stVal, smear: smearVal, win, gen: stretchGen });
     }
 }
 function startSpectrogramLoop() {
@@ -107,6 +122,17 @@ function initAudioGraph() {
     mainGain.connect(mainAnalyser);
     mainAnalyser.connect(ctx.destination);
 }
+function stopStretcher() {
+    if (stretchNode) {
+        stretchNode.port.onmessage = null;
+        stretchNode.disconnect();
+        stretchNode = null;
+    }
+    if (stretchWorker) {
+        stretchWorker.terminate();
+        stretchWorker = null;
+    }
+}
 function togglePaulstretchPlay(play) {
     const ctx = getAudioContext();
     initAudioGraph();
@@ -114,10 +140,7 @@ function togglePaulstretchPlay(play) {
     const stageState = document.getElementById('stageState');
     const shouldPlay = play !== undefined ? play : !isStretcherPlaying;
     if (!shouldPlay) {
-        if (scriptNode) {
-            scriptNode.disconnect();
-            scriptNode = null;
-        }
+        stopStretcher();
         isStretcherPlaying = false;
         if (playBtn) {
             playBtn.textContent = '▶ Play Stretched Drone Engine';
@@ -130,52 +153,72 @@ function togglePaulstretchPlay(play) {
     }
     if (!currentBuffer)
         return;
-    stretcher = new paulstretchEngine_js_1.PaulstretchStretcher(ctx.sampleRate, currentBuffer);
+    stopStretcher();
+    const buffer = currentBuffer;
+    /* The song goes to the worker as copies of its channels, transferred —
+       the page keeps its AudioBuffer for the assay and the WAV export. */
+    const worker = new Worker(new URL('./stretchWorker.js', import.meta.url), { type: 'module' });
+    stretchWorker = worker;
+    const channels = [];
+    for (let c = 0; c < Math.min(2, buffer.numberOfChannels); c++)
+        channels.push(buffer.getChannelData(c).slice());
+    worker.postMessage({ op: 'load', sampleRate: ctx.sampleRate, channels, length: buffer.length }, channels.map(ch => ch.buffer));
+    lastWindowFrames = -1;
     refreshSliderLabels();
     const bufferSize = 4096;
-    scriptNode = ctx.createScriptProcessor(bufferSize, 0, 2);
-    const outL = new Float32Array(bufferSize);
-    const outR = new Float32Array(bufferSize);
     // Live Assay accumulators for Stretched output
     const probeChroma = new Float64Array(12);
-    scriptNode.onaudioprocess = (e) => {
-        if (!stretcher)
-            return;
-        const left = e.outputBuffer.getChannelData(0);
-        const right = e.outputBuffer.getChannelData(1);
-        stretcher.pull([outL, outR], bufferSize);
-        left.set(outL);
-        right.set(outR);
-        // Simple real-time RMS, peak, and chroma assay of stretched stream
-        let pk = 0;
-        let sq = 0;
-        for (let i = 0; i < bufferSize; i++) {
-            const a = Math.abs(outL[i]);
-            if (a > pk)
-                pk = a;
-            sq += outL[i] * outL[i];
-        }
-        const rms = Math.sqrt(sq / bufferSize);
-        liveAssay = {
-            peak: (0, assayEngine_js_1.dbOf)(pk),
-            rms: (0, assayEngine_js_1.dbOf)(rms),
-            crest: (0, assayEngine_js_1.dbOf)(pk) - (0, assayEngine_js_1.dbOf)(rms),
-            cent: 440,
-            flat: 0.15,
-            corr: 0.9,
-            stereo: true,
-            tempo: { bpm: Math.round(97 / readStretch()), conf: 0.8 },
-            key: sourceAssay ? sourceAssay.key : null,
-            chroma: sourceAssay ? sourceAssay.chroma : probeChroma,
-            frames: 1,
-            frameRate: ctx.sampleRate / bufferSize,
-            capped: false,
-            dur: currentBuffer.duration * readStretch()
+    if (!stretchModule) {
+        stretchModule = ctx.audioWorklet.addModule(new URL('./stretchWorklet.js', import.meta.url).href)
+            .catch((err) => { stretchModule = null; throw err; });
+    }
+    stretchModule.then(() => {
+        if (stretchWorker !== worker)
+            return; // stopped, or restarted, while the module loaded
+        const node = new AudioWorkletNode(ctx, 'paulstretch-player', {
+            numberOfInputs: 0,
+            numberOfOutputs: 1,
+            outputChannelCount: [2]
+        });
+        stretchNode = node;
+        const feed = new MessageChannel();
+        worker.postMessage({ op: 'feed', port: feed.port1 }, [feed.port1]);
+        node.port.postMessage({ op: 'feed', port: feed.port2 }, [feed.port2]);
+        node.port.onmessage = (e) => {
+            const msg = e.data || {};
+            if (msg.op !== 'level' || !currentBuffer)
+                return;
+            // Simple real-time RMS, peak, and chroma assay of stretched stream
+            const pk = msg.pk;
+            const rms = Math.sqrt(msg.sq / msg.frames);
+            liveAssay = {
+                peak: dbOf(pk),
+                rms: dbOf(rms),
+                crest: dbOf(pk) - dbOf(rms),
+                cent: 440,
+                flat: 0.15,
+                corr: 0.9,
+                stereo: true,
+                tempo: { bpm: Math.round(97 / readStretch()), conf: 0.8 },
+                key: sourceAssay ? sourceAssay.key : null,
+                chroma: sourceAssay ? sourceAssay.chroma : probeChroma,
+                frames: 1,
+                frameRate: ctx.sampleRate / bufferSize,
+                capped: false,
+                dur: currentBuffer.duration * readStretch()
+            };
+            if (renderer)
+                renderer.renderAssay(sourceAssay, liveAssay);
         };
-        if (renderer)
-            renderer.renderAssay(sourceAssay, liveAssay);
-    };
-    scriptNode.connect(mainGain);
+        node.onprocessorerror = () => {
+            console.warn('[PitchClass] the stretch player stopped; press play to start it again');
+        };
+        node.connect(mainGain);
+    }).catch((err) => {
+        console.warn('[PitchClass] the stretch player could not load', err);
+        if (stretchWorker === worker)
+            togglePaulstretchPlay(false);
+    });
     isStretcherPlaying = true;
     if (playBtn) {
         playBtn.textContent = '■ Stop Stretched Drone Engine';
@@ -220,7 +263,7 @@ function runAssayOnBuffer(buf) {
     }
     if (renderer)
         renderer.updateStatus("measuring STFT & chromagram · 0%");
-    activeAnalysisJob = (0, assayEngine_js_1.analyzeAudioBuffer)(buf, (pct) => {
+    activeAnalysisJob = analyzeAudioBuffer(buf, (pct) => {
         if (renderer)
             renderer.updateStatus(`measuring STFT & chromagram · ${Math.round(pct * 100)}%`);
     }, (result) => {
@@ -265,7 +308,7 @@ function exportWavTake() {
     if (!currentBuffer)
         return;
     const ctx = getAudioContext();
-    const tempStretcher = new paulstretchEngine_js_1.PaulstretchStretcher(ctx.sampleRate, currentBuffer);
+    const tempStretcher = new PaulstretchStretcher(ctx.sampleRate, currentBuffer);
     tempStretcher.stretch = readStretch();
     const smearEl = document.getElementById('smear');
     tempStretcher.smear = smearEl ? parseFloat(smearEl.value) : 0.84;
@@ -285,7 +328,7 @@ function exportWavTake() {
         outR.set(tempQueueR.subarray(0, take), written);
         written += take;
     }
-    (0, exportEngine_js_1.downloadWavFile)(outL, outR, ctx.sampleRate, `${currentSongName}_paulstretch_drone.wav`);
+    downloadWavFile(outL, outR, ctx.sampleRate, `${currentSongName}_paulstretch_drone.wav`);
 }
 async function toggleMicProbe(active) {
     const ctx = getAudioContext();
@@ -322,8 +365,8 @@ async function toggleMicProbe(active) {
         micSourceNode.connect(splitter);
         micAnalyserL = ctx.createAnalyser();
         micAnalyserR = ctx.createAnalyser();
-        micAnalyserL.fftSize = assayEngine_js_1.ASSAY_N;
-        micAnalyserR.fftSize = assayEngine_js_1.ASSAY_N;
+        micAnalyserL.fftSize = ASSAY_N;
+        micAnalyserR.fftSize = ASSAY_N;
         splitter.connect(micAnalyserL, 0);
         splitter.connect(micAnalyserR, micSourceNode.channelCount > 1 ? 1 : 0);
         if (micBtn) {
@@ -333,21 +376,21 @@ async function toggleMicProbe(active) {
         if (stageState)
             stageState.textContent = 'LIVE MIC PROBE ACTIVE';
         startSpectrogramLoop();
-        const fft = new fftEngine_js_1.FastFourierTransform(assayEngine_js_1.ASSAY_N);
-        const tdL = new Float32Array(assayEngine_js_1.ASSAY_N);
-        const tdR = new Float32Array(assayEngine_js_1.ASSAY_N);
-        const mRe = new Float64Array(assayEngine_js_1.ASSAY_N);
-        const mIm = new Float64Array(assayEngine_js_1.ASSAY_N);
-        const mHan = new Float64Array(assayEngine_js_1.ASSAY_N);
-        const half = assayEngine_js_1.ASSAY_N >> 1;
+        const fft = new FastFourierTransform(ASSAY_N);
+        const tdL = new Float32Array(ASSAY_N);
+        const tdR = new Float32Array(ASSAY_N);
+        const mRe = new Float64Array(ASSAY_N);
+        const mIm = new Float64Array(ASSAY_N);
+        const mHan = new Float64Array(ASSAY_N);
+        const half = ASSAY_N >> 1;
         const mHz = new Float64Array(half);
         const mPC = new Int8Array(half);
         const probeChroma = new Float64Array(12);
-        for (let i = 0; i < assayEngine_js_1.ASSAY_N; i++)
-            mHan[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / assayEngine_js_1.ASSAY_N);
+        for (let i = 0; i < ASSAY_N; i++)
+            mHan[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / ASSAY_N);
         for (let i = 0; i < half; i++) {
-            mHz[i] = (i * ctx.sampleRate) / assayEngine_js_1.ASSAY_N;
-            mPC[i] = (0, chromagram_js_1.pcOfHz)(mHz[i]);
+            mHz[i] = (i * ctx.sampleRate) / ASSAY_N;
+            mPC[i] = pcOfHz(mHz[i]);
         }
         micTimer = setInterval(() => {
             if (!micAnalyserL || !micAnalyserR)
@@ -359,7 +402,7 @@ async function toggleMicProbe(active) {
             let sll = 0;
             let srr = 0;
             let slr = 0;
-            for (let i = 0; i < assayEngine_js_1.ASSAY_N; i++) {
+            for (let i = 0; i < ASSAY_N; i++) {
                 const a = tdL[i];
                 const b = tdR[i];
                 const mo = (a + b) * 0.5;
@@ -374,7 +417,7 @@ async function toggleMicProbe(active) {
                 mRe[i] = mo * mHan[i];
                 mIm[i] = 0;
             }
-            const rms = Math.sqrt(sq / assayEngine_js_1.ASSAY_N);
+            const rms = Math.sqrt(sq / ASSAY_N);
             const corr = (sll > 1e-12 && srr > 1e-12) ? slr / Math.sqrt(sll * srr) : 0;
             const quiet = rms < 1e-5;
             fft.transform(mRe, mIm);
@@ -397,18 +440,18 @@ async function toggleMicProbe(active) {
             const am = cd / (half - 1);
             const gm = Math.exp(lg / (half - 1));
             liveAssay = {
-                peak: (0, assayEngine_js_1.dbOf)(pk),
-                rms: (0, assayEngine_js_1.dbOf)(rms),
-                crest: (0, assayEngine_js_1.dbOf)(pk) - (0, assayEngine_js_1.dbOf)(rms),
+                peak: dbOf(pk),
+                rms: dbOf(rms),
+                crest: dbOf(pk) - dbOf(rms),
                 cent: cd > 0 ? cn / cd : NaN,
                 flat: am > 0 ? gm / am : NaN,
                 corr,
                 stereo: true,
                 tempo: null,
-                key: (0, chromagram_js_1.detectKey)(probeChroma),
+                key: detectKey(probeChroma),
                 chroma: probeChroma,
                 frames: 1,
-                frameRate: ctx.sampleRate / assayEngine_js_1.ASSAY_N,
+                frameRate: ctx.sampleRate / ASSAY_N,
                 capped: false,
                 dur: 0,
                 silent: quiet
@@ -427,11 +470,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const chromaBarsEl = document.getElementById('chromaBars');
     const statusEl = document.getElementById('assayState');
     if (headlineEl && mrowsEl && chromaBarsEl && statusEl) {
-        renderer = new uiRenderer_js_1.UiRenderer(headlineEl, mrowsEl, chromaBarsEl, statusEl);
+        renderer = new UiRenderer(headlineEl, mrowsEl, chromaBarsEl, statusEl);
     }
     const specCanvas = document.getElementById('specCanvas');
     if (specCanvas) {
-        specRenderer = new spectrogramCanvas_js_1.SpectrogramRenderer(specCanvas);
+        specRenderer = new SpectrogramRenderer(specCanvas);
     }
     const dropZone = document.getElementById('drop-zone');
     const fileInput = document.getElementById('file-input');
@@ -474,11 +517,11 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     const exportJsonBtn = document.getElementById('exportJsonBtn');
     if (exportJsonBtn) {
-        exportJsonBtn.onclick = () => (0, exportEngine_js_1.exportAssayJson)(sourceAssay, liveAssay, currentSongName);
+        exportJsonBtn.onclick = () => exportAssayJson(sourceAssay, liveAssay, currentSongName);
     }
     const exportCsvBtn = document.getElementById('exportCsvBtn');
     if (exportCsvBtn) {
-        exportCsvBtn.onclick = () => (0, exportEngine_js_1.exportAssayCsv)(sourceAssay, liveAssay, currentSongName);
+        exportCsvBtn.onclick = () => exportAssayCsv(sourceAssay, liveAssay, currentSongName);
     }
     const exportWavBtn = document.getElementById('exportWavBtn');
     if (exportWavBtn) {

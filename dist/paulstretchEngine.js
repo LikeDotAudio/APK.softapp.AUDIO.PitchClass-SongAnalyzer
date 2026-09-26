@@ -1,8 +1,11 @@
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.PaulstretchStretcher = void 0;
-const fftEngine_js_1 = require("./fftEngine.js");
-class PaulstretchStretcher {
+import { FastFourierTransform } from './fftEngine.js';
+/* The FFT size a window of `sec` seconds becomes: clamped, then the nearest
+   power of two. The page shows the window it will actually get. */
+export function paulWindowFrames(sec, sampleRate) {
+    const target = Math.max(256, Math.min(65536, sec * sampleRate));
+    return 1 << Math.round(Math.log(target) / Math.LN2);
+}
+export class PaulstretchStretcher {
     sr;
     ch;
     src = [];
@@ -30,13 +33,12 @@ class PaulstretchStretcher {
         this.setWindow(0.341);
     }
     setWindow(sec) {
-        const target = Math.max(256, Math.min(65536, sec * this.sr));
-        const n = 1 << Math.round(Math.log(target) / Math.LN2);
+        const n = paulWindowFrames(sec, this.sr);
         if (n === this.N)
             return;
         this.N = n;
         this.half = n >> 1;
-        this.fft = new fftEngine_js_1.FastFourierTransform(n);
+        this.fft = new FastFourierTransform(n);
         this.win = new Float64Array(n);
         for (let i = 0; i < n; i++) {
             const x = (2 * i / (n - 1)) - 1; // -1 .. 1
@@ -155,4 +157,3 @@ class PaulstretchStretcher {
         }
     }
 }
-exports.PaulstretchStretcher = PaulstretchStretcher;

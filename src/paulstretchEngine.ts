@@ -1,5 +1,21 @@
 import { FastFourierTransform } from './fftEngine.js';
 
+/* What the stretcher reads. An AudioBuffer is one; so is the plain object the
+   stretch worker builds from the channels it was handed, since a Worker has no
+   AudioBuffer. */
+export interface PcmSource {
+    numberOfChannels: number;
+    length: number;
+    getChannelData(channel: number): Float32Array;
+}
+
+/* The FFT size a window of `sec` seconds becomes: clamped, then the nearest
+   power of two. The page shows the window it will actually get. */
+export function paulWindowFrames(sec: number, sampleRate: number): number {
+    const target = Math.max(256, Math.min(65536, sec * sampleRate));
+    return 1 << Math.round(Math.log(target) / Math.LN2);
+}
+
 export class PaulstretchStretcher {
     public sr: number;
     public ch: number;
@@ -20,7 +36,7 @@ export class PaulstretchStretcher {
     private im!: Float64Array;
     private tail: Float64Array[] = [];
 
-    constructor(sampleRate: number, buffer: AudioBuffer) {
+    constructor(sampleRate: number, buffer: PcmSource) {
         this.sr = sampleRate;
         this.ch = Math.min(2, buffer.numberOfChannels);
         for (let c = 0; c < this.ch; c++) {
@@ -31,8 +47,7 @@ export class PaulstretchStretcher {
     }
 
     public setWindow(sec: number): void {
-        const target = Math.max(256, Math.min(65536, sec * this.sr));
-        const n = 1 << Math.round(Math.log(target) / Math.LN2);
+        const n = paulWindowFrames(sec, this.sr);
         if (n === this.N) return;
 
         this.N = n;

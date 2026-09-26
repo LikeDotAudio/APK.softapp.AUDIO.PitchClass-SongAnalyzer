@@ -1,7 +1,4 @@
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.SpectrogramRenderer = void 0;
-class SpectrogramRenderer {
+export class SpectrogramRenderer {
     canvas;
     ctx;
     ramp = [];
@@ -70,4 +67,3 @@ class SpectrogramRenderer {
         }
     }
 }
-exports.SpectrogramRenderer = SpectrogramRenderer;

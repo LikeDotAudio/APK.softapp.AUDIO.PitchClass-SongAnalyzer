@@ -1,18 +1,13 @@
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.KS_MINOR = exports.KS_MAJOR = exports.PITCH_CLASSES = void 0;
-exports.pcOfHz = pcOfHz;
-exports.detectKey = detectKey;
-exports.PITCH_CLASSES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
+export const PITCH_CLASSES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
 // Krumhansl-Schmuckler Key Profile Templates (Major / Minor)
-exports.KS_MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
-exports.KS_MINOR = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
-function pcOfHz(freq) {
+export const KS_MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
+export const KS_MINOR = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+export function pcOfHz(freq) {
     if (freq < 55 || freq > 2200)
         return -1;
     return ((Math.round(12 * Math.log(freq / 440) / Math.LN2) % 12) + 21) % 12;
 }
-function detectKey(chroma) {
+export function detectKey(chroma) {
     let mean = 0;
     let tot = 0;
     for (let i = 0; i < 12; i++) {
@@ -25,7 +20,7 @@ function detectKey(chroma) {
     let best = null;
     for (let r = 0; r < 12; r++) {
         for (let m = 0; m < 2; m++) {
-            const prof = m ? exports.KS_MINOR : exports.KS_MAJOR;
+            const prof = m ? KS_MINOR : KS_MAJOR;
             let pm = 0;
             for (let i = 0; i < 12; i++)
                 pm += prof[i];
@@ -52,6 +47,6 @@ function detectKey(chroma) {
         pc: best.pc,
         mode: best.mode,
         conf: best.c,
-        name: `${exports.PITCH_CLASSES[best.pc]}${best.mode ? " minor" : " major"}`
+        name: `${PITCH_CLASSES[best.pc]}${best.mode ? " minor" : " major"}`
     };
 }

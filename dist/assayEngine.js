@@ -1,36 +1,27 @@
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.ASSAY_N = void 0;
-exports.dbOf = dbOf;
-exports.dbTxt = dbTxt;
-exports.hzTxt = hzTxt;
-exports.signedTxt = signedTxt;
-exports.flatTxt = flatTxt;
-exports.analyzeAudioBuffer = analyzeAudioBuffer;
-const fftEngine_js_1 = require("./fftEngine.js");
-const chromagram_js_1 = require("./chromagram.js");
-const tempoDetector_js_1 = require("./tempoDetector.js");
-function dbOf(x) {
+import { FastFourierTransform } from './fftEngine.js';
+import { pcOfHz, detectKey } from './chromagram.js';
+import { detectTempo } from './tempoDetector.js';
+export function dbOf(x) {
     return x > 1e-9 ? 20 * Math.log10(x) : -Infinity;
 }
-function dbTxt(x) {
+export function dbTxt(x) {
     return isFinite(x) ? `${x.toFixed(1)} dBFS` : "−∞";
 }
-function hzTxt(f) {
+export function hzTxt(f) {
     if (!isFinite(f) || f <= 0)
         return "—";
     return f >= 1000 ? `${(f / 1000).toFixed(2)} kHz` : `${Math.round(f)} Hz`;
 }
-function signedTxt(x, d) {
+export function signedTxt(x, d) {
     return (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(d);
 }
-function flatTxt(v) {
+export function flatTxt(v) {
     if (!isFinite(v))
         return "—";
     return v >= 0.01 ? v.toFixed(3) : v.toPrecision(2);
 }
-exports.ASSAY_N = 2048;
-function analyzeAudioBuffer(buf, onProgress, onComplete) {
+export const ASSAY_N = 2048;
+export function analyzeAudioBuffer(buf, onProgress, onComplete) {
     let canceled = false;
     const sr = buf.sampleRate;
     const len = buf.length;
@@ -62,7 +53,7 @@ function analyzeAudioBuffer(buf, onProgress, onComplete) {
     const rms = Math.sqrt(sq / Math.max(1, len));
     const corr = R ? ((sll > 0 && srr > 0) ? slr / Math.sqrt(sll * srr) : 0) : 1;
     // Pass 2: STFT Spectral Centroid, Flatness, Chromagram & Flux
-    let N = exports.ASSAY_N;
+    let N = ASSAY_N;
     while (N > 256 && N * 2 > len)
         N >>= 1;
     let hop = N >> 1;
@@ -75,7 +66,7 @@ function analyzeAudioBuffer(buf, onProgress, onComplete) {
     }
     const frameRate = sr / hop;
     const half = N >> 1;
-    const fft = new fftEngine_js_1.FastFourierTransform(N);
+    const fft = new FastFourierTransform(N);
     const re = new Float64Array(N);
     const im = new Float64Array(N);
     const han = new Float64Array(N);
@@ -83,7 +74,7 @@ function analyzeAudioBuffer(buf, onProgress, onComplete) {
         han[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N);
     const pcTab = new Int8Array(half);
     for (let i = 0; i < half; i++)
-        pcTab[i] = (0, chromagram_js_1.pcOfHz)((i * sr) / N);
+        pcTab[i] = pcOfHz((i * sr) / N);
     const mag = new Float64Array(half);
     const prev = new Float64Array(half);
     const flux = new Float32Array(nf);
@@ -144,8 +135,8 @@ function analyzeAudioBuffer(buf, onProgress, onComplete) {
             requestAnimationFrame(step);
             return;
         }
-        const tempo = (0, tempoDetector_js_1.detectTempo)(flux, frameRate);
-        const key = (0, chromagram_js_1.detectKey)(chroma);
+        const tempo = detectTempo(flux, frameRate);
+        const key = detectKey(chroma);
         onComplete({
             peak: dbOf(peak),
             rms: dbOf(rms),
