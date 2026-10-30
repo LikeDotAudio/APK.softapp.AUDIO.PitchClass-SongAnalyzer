@@ -87,3 +87,12 @@ The principles this app follows, and where the code shows them:
   user downloads; no other request is made. — `src/busLink.ts`, `src/exportEngine.ts`
 * **Where it does not hold:** the live probe's drone row fills `cent`, `flat` and `corr` with fixed
   numbers (440, 0.15, 0.9) and its tempo as `97 / stretch` (the demo song's BPM) rather than measuring them. — `src/app.ts` (`node.port.onmessage`)
+
+---
+
+## 📚 Documentation
+The wiki: [`Documentation/README.md`](Documentation/README.md) — principles, architecture, delivery, audits.
+
+<!-- wiki:smoke -->
+**Smoke test** — ✅ PASS 2/2 since 2026-10-30 12:51 EDT — [results](Documentation/%F0%9F%A7%A9Manual%20and%20Artifacts/SMOKE.md)
+<!-- /wiki:smoke -->
