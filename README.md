@@ -27,17 +27,24 @@ An independent Git repository, registered as a submodule of APK.audio at
 | `tempoDetector.ts` | Tempo from autocorrelation of the onset (flux) envelope, 50–200 BPM |
 | `fftEngine.ts` | Radix-2 FFT |
 | `paulstretchEngine.ts` | Paulstretch: stretch 1–64×, window 0.03–2 s, smear |
-| `stretchWorker.ts` | Makes the stretched grains in a Worker, 4096 frames at a time |
+| `stretchWorker.ts` | Makes the stretched grains in a Worker, 4096 frames at a time; a second instance renders the WAV take |
 | `stretchWorklet.ts` | AudioWorklet output stage: only copies chunks; reports peak and power back for the live assay |
 | `spectrogramCanvas.ts` | The scrolling spectrogram |
 | `uiRenderer.ts` | Metrics table, headline, chroma bars |
 | `exportEngine.ts` | Downloads: JSON sidecar, CSV metrics, 16-bit PCM WAV |
+| `busLink.ts` | The bus: one MQTT client, the source assay published retained on two leaves (below) |
 | `types.ts` | `AssayResult`, `KeyResult`, `TempoResult` |
 
 ### Inputs and outputs
 * **In**: an audio file (`accept="audio/*"`, decoded by the browser), the microphone/line input
   (`getUserMedia`, stereo analysers), or a synthesized F♯-major test song at 97 BPM (`⚡` button).
-* **Out** (all downloads, nothing sent anywhere):
+* **Out on the bus** (retained, after each source assay; `src/busLink.ts`):
+  * `APK.audio/Gui/Display/PitchClass-SongAnalyzer/chromagram` — `{song, pitchClasses:{C…B}, weights:[12], at}`
+  * `APK.audio/Gui/Display/PitchClass-SongAnalyzer/key_bpm` — `{song, key, keyConfidence, bpm, tempoConfidence, durationSec, at}`
+
+  The broker is `localStorage['oa_bus_url']`, else `ws(s)://<page host>:9001` on a local origin, else none
+  (the published site has no broker; the status line says `bus: unavailable`).
+* **Out as downloads**:
   * `<song>_assay_sidecar.json` — `{app, version, timestamp, songName, sourceAssay, liveProbeAssay}`
   * a CSV of the measures (source vs. probe) and the 12 pitch-class weights
   * `<song>_paulstretch_drone.wav` — 10 s of the stretched drone, stereo 16-bit
@@ -53,10 +60,8 @@ An independent Git repository, registered as a submodule of APK.audio at
   writes `dist/`. Commit `dist/` with the source — the page loads only `dist/`. Checked 2026-10-30:
   `tsc` 7.0.2 reproduces the committed `dist/` byte for byte.
 * **Tests**: none.
-* **Bus**: none. `display.json` declares `topic: "APK.audio/Gui/Display/PitchClass-SongAnalyzer"`,
-  `dataChannels`, `arraysIn: ["song_pcm_buffer"]` and `dataOut: ["chromagram_12bin_array",
-  "key_bpm_detection"]`, but no code here opens a broker connection, publishes or subscribes; the
-  results leave only as the downloads above.
+* **Bus**: publishes the two retained leaves above; subscribes to nothing. mqtt.js is the shell's copy
+  (`/engine/vendor/`, `/FrontEnd/vendor/`, `/APK:FrontEnd/vendor/`, `/APK:OS/vendor/`), not vendored here.
 * **Remote Repository**: https://github.com/LikeDotAudio/APK.softapp.AUDIO.PitchClass-SongAnalyzer.git (branch `main`)
 
 ---
@@ -64,9 +69,10 @@ An independent Git repository, registered as a submodule of APK.audio at
 ## 🏛 Philosophy
 The principles this app follows, and where the code shows them:
 
-* **Heavy DSP never runs on the page's main thread while you listen.** Paulstretch grains are two FFTs
+* **Heavy DSP never runs on the page's main thread.** Paulstretch grains are two FFTs
   per channel at up to 65536 points, so they are made in a Worker and played by an AudioWorklet that
-  only copies (PLAN-3315.01 step 9, which replaced a ScriptProcessor). — `src/stretchWorker.ts`,
+  only copies (PLAN-3315.01 step 9, which replaced a ScriptProcessor); the 10 s WAV take is rendered by
+  a second instance of the same Worker (`exportWavTake`). — `src/stretchWorker.ts`,
   `src/stretchWorklet.ts`, `src/app.ts`
 * **The audio thread never stops.** An empty queue, a thrown error or a non-finite sample plays silence
   instead of stopping the node; a parameter change bumps a generation counter so stale chunks are
@@ -77,15 +83,7 @@ The principles this app follows, and where the code shows them:
 * **Say "unknown" instead of guessing.** Silence yields no key (`detectKey` returns `null` for an empty
   chroma), a too-short or tempoless signal yields no tempo, and the exports write an empty cell, not a
   number. — `src/chromagram.ts`, `src/tempoDetector.ts`, `src/exportEngine.ts`
-* **Everything stays in the browser.** No network request is made; results leave as files the user
-  downloads. — `src/exportEngine.ts`
-* **Where it does not hold:**
-  * The manifest describes a bus citizen (`topic`, `dataChannels`, `dataOut`) and the code has no bus
-    at all — Soft Apps law 2 ("the bus is the only door out") is not met; there is no door. —
-    `display.json` vs. `src/`
-  * The WAV export renders its 10 s of Paulstretch synchronously on the main thread, the work the
-    Worker exists to keep off it. — `src/app.ts` (`exportWavTake`)
-
-<!-- wiki:smoke -->
-**Smoke test** — ✅ PASS 2/2 since 2026-10-30 12:51 EDT — [results](Documentation/%F0%9F%A7%A9Manual%20and%20Artifacts/SMOKE.md)
-<!-- /wiki:smoke -->
+* **The bus is the only door out.** The measurement leaves on two retained topics and as files the
+  user downloads; no other request is made. — `src/busLink.ts`, `src/exportEngine.ts`
+* **Where it does not hold:** the live probe's drone row fills `cent`, `flat` and `corr` with fixed
+  numbers (440, 0.15, 0.9) and its tempo as `97 / stretch` (the demo song's BPM) rather than measuring them. — `src/app.ts` (`node.port.onmessage`)

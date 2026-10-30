@@ -15,7 +15,8 @@
     "key_bpm_detection"
   ],
   "dataChannels": [
-    "APK.audio/Gui/Display/PitchClass-SongAnalyzer"
+    "APK.audio/Gui/Display/PitchClass-SongAnalyzer/chromagram",
+    "APK.audio/Gui/Display/PitchClass-SongAnalyzer/key_bpm"
   ],
   "description": "Standalone audio measurement probe and song analyzer. Features 12-bin Pitch-Class chromagram profiling, Krumhansl-Schmuckler key detection, spectral centroid, spectral flatness, crest factor, stereo correlation, and onset autocorrelation tempo (BPM) detection.",
   "topic": "APK.audio/Gui/Display/PitchClass-SongAnalyzer",

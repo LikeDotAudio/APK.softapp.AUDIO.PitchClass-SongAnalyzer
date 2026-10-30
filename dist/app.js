@@ -2,9 +2,10 @@ import { UiRenderer } from './uiRenderer.js';
 import { analyzeAudioBuffer, ASSAY_N, dbOf } from './assayEngine.js';
 import { FastFourierTransform } from './fftEngine.js';
 import { pcOfHz, detectKey } from './chromagram.js';
-import { PaulstretchStretcher, paulWindowFrames } from './paulstretchEngine.js';
+import { paulWindowFrames } from './paulstretchEngine.js';
 import { SpectrogramRenderer } from './spectrogramCanvas.js';
 import { exportAssayJson, exportAssayCsv, downloadWavFile } from './exportEngine.js';
+import { connectBus, publishAssay } from './busLink.js';
 let audioCtx = null;
 let currentBuffer = null;
 let sourceAssay = null;
@@ -268,6 +269,7 @@ function runAssayOnBuffer(buf) {
             renderer.updateStatus(`measuring STFT & chromagram · ${Math.round(pct * 100)}%`);
     }, (result) => {
         sourceAssay = result;
+        publishAssay(result, currentSongName);
         if (renderer) {
             renderer.updateStatus(`${result.frames} frames · ${(1000 / result.frameRate).toFixed(0)} ms hop`);
             renderer.renderAssay(sourceAssay, liveAssay);
@@ -304,31 +306,54 @@ function generateSynthesizedSample() {
         exportWavBtn.disabled = false;
     runAssayOnBuffer(buf);
 }
+/* 10 s of the stretched drone as a WAV. Rendered in a worker of its own —
+   the same stretchWorker.js the drone plays from, so the page's main thread
+   never runs the FFTs (PLAN-3315.01 step 9), and a second instance so the
+   playing drone's read head does not move. */
+let exportWorker = null;
 function exportWavTake() {
-    if (!currentBuffer)
+    if (!currentBuffer || exportWorker)
         return;
     const ctx = getAudioContext();
-    const tempStretcher = new PaulstretchStretcher(ctx.sampleRate, currentBuffer);
-    tempStretcher.stretch = readStretch();
-    const smearEl = document.getElementById('smear');
-    tempStretcher.smear = smearEl ? parseFloat(smearEl.value) : 0.84;
-    tempStretcher.setWindow(readWin());
-    const durSec = 10; // Export 10 seconds of stretched drone take
-    const numFrames = Math.round(durSec * ctx.sampleRate);
-    const outL = new Float32Array(numFrames);
-    const outR = new Float32Array(numFrames);
-    const chunk = 4096;
-    let written = 0;
-    const tempQueueL = new Float32Array(chunk);
-    const tempQueueR = new Float32Array(chunk);
-    while (written < numFrames) {
-        const take = Math.min(chunk, numFrames - written);
-        tempStretcher.pull([tempQueueL, tempQueueR], take);
-        outL.set(tempQueueL.subarray(0, take), written);
-        outR.set(tempQueueR.subarray(0, take), written);
-        written += take;
+    const buffer = currentBuffer;
+    const song = currentSongName;
+    const btn = document.getElementById('exportWavBtn');
+    const label = btn ? btn.textContent : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = '⏳ Rendering take…';
     }
-    downloadWavFile(outL, outR, ctx.sampleRate, `${currentSongName}_paulstretch_drone.wav`);
+    const smearEl = document.getElementById('smear');
+    const durSec = 10; // Export 10 seconds of stretched drone take
+    const frames = Math.round(durSec * ctx.sampleRate);
+    const worker = new Worker(new URL('./stretchWorker.js', import.meta.url), { type: 'module' });
+    exportWorker = worker;
+    const done = () => {
+        worker.terminate();
+        exportWorker = null;
+        if (btn) {
+            btn.disabled = !currentBuffer;
+            btn.textContent = label;
+        }
+    };
+    worker.onmessage = (e) => {
+        const msg = e.data || {};
+        if (msg.op !== 'rendered')
+            return;
+        downloadWavFile(msg.l, msg.r, ctx.sampleRate, `${song}_paulstretch_drone.wav`);
+        done();
+    };
+    worker.onerror = (err) => {
+        console.warn('[PitchClass] the WAV take could not be rendered', err);
+        done();
+    };
+    const channels = [];
+    for (let c = 0; c < Math.min(2, buffer.numberOfChannels); c++)
+        channels.push(buffer.getChannelData(c).slice());
+    worker.postMessage({ op: 'load', sampleRate: ctx.sampleRate, channels, length: buffer.length }, channels.map(ch => ch.buffer));
+    worker.postMessage({ op: 'params', stretch: readStretch(),
+        smear: smearEl ? parseFloat(smearEl.value) : 0.84, win: readWin(), gen: 0 });
+    worker.postMessage({ op: 'render', frames });
 }
 async function toggleMicProbe(active) {
     const ctx = getAudioContext();
@@ -472,6 +497,11 @@ document.addEventListener('DOMContentLoaded', () => {
     if (headlineEl && mrowsEl && chromaBarsEl && statusEl) {
         renderer = new UiRenderer(headlineEl, mrowsEl, chromaBarsEl, statusEl);
     }
+    const busEl = document.getElementById('busState');
+    connectBus((state, why) => {
+        if (busEl)
+            busEl.textContent = state === 'live' ? 'bus: live' : `bus: ${state} — ${why}`;
+    });
     const specCanvas = document.getElementById('specCanvas');
     if (specCanvas) {
         specRenderer = new SpectrogramRenderer(specCanvas);
