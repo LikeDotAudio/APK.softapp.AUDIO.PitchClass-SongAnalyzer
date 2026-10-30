@@ -85,3 +85,7 @@ The principles this app follows, and where the code shows them:
     `display.json` vs. `src/`
   * The WAV export renders its 10 s of Paulstretch synchronously on the main thread, the work the
     Worker exists to keep off it. — `src/app.ts` (`exportWavTake`)
+
+<!-- wiki:smoke -->
+**Smoke test** — ✅ PASS 2/2 since 2026-10-30 12:50 EDT — [results](Documentation/%F0%9F%A7%A9Manual%20and%20Artifacts/SMOKE.md)
+<!-- /wiki:smoke -->
