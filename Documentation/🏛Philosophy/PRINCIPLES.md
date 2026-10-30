@@ -33,9 +33,7 @@ this page says which this app keeps, where the code keeps it, and where it does 
 
 ## Broken here
 
-* **The live drone row partly invents numbers.** While the drone plays, `cent`, `flat` and `corr`
-  are fixed (440, 0.15, 0.9) and tempo is `97 / stretch` — the demo song's BPM — rather than
-  measured. — `src/app.ts` (`node.port.onmessage` in `togglePaulstretchPlay`).
-* **No tests.** Nothing checks the assay, the key detector or the tempo detector against a fixture.
+* **Tests cover only the live row and the key.** `test/liveProbe.test.mjs` checks `LiveProbe` and
+  `detectKey`; nothing checks the song assay (`analyzeAudioBuffer`) or the tempo detector against a fixture.
 
 Measured against the code on 2026-10-30.

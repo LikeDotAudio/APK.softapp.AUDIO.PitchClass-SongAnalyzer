@@ -1,7 +1,6 @@
 import { UiRenderer } from './uiRenderer.js';
-import { analyzeAudioBuffer, ASSAY_N, dbOf } from './assayEngine.js';
-import { FastFourierTransform } from './fftEngine.js';
-import { pcOfHz, detectKey } from './chromagram.js';
+import { analyzeAudioBuffer, ASSAY_N } from './assayEngine.js';
+import { LiveProbe } from './liveProbe.js';
 import { paulWindowFrames } from './paulstretchEngine.js';
 import { SpectrogramRenderer } from './spectrogramCanvas.js';
 import { exportAssayJson, exportAssayCsv, downloadWavFile } from './exportEngine.js';
@@ -29,9 +28,40 @@ let isStretcherPlaying = false;
 // Mic Probe Engine
 let micStream = null;
 let micSourceNode = null;
-let micAnalyserL = null;
-let micAnalyserR = null;
-let micTimer = null;
+let probeTimer = null;
+let probeOwner = null;
+function startLiveProbe(owner, source, channels, durOf) {
+    const ctx = getAudioContext();
+    if (probeTimer)
+        clearInterval(probeTimer);
+    const splitter = ctx.createChannelSplitter(2);
+    source.connect(splitter);
+    const analyserL = ctx.createAnalyser();
+    const analyserR = ctx.createAnalyser();
+    analyserL.fftSize = ASSAY_N;
+    analyserR.fftSize = ASSAY_N;
+    splitter.connect(analyserL, 0);
+    splitter.connect(analyserR, channels > 1 ? 1 : 0);
+    const probe = new LiveProbe(ASSAY_N, ctx.sampleRate);
+    const tdL = new Float32Array(ASSAY_N);
+    const tdR = new Float32Array(ASSAY_N);
+    probeOwner = owner;
+    probeTimer = setInterval(() => {
+        analyserL.getFloatTimeDomainData(tdL);
+        analyserR.getFloatTimeDomainData(tdR);
+        liveAssay = probe.measure(tdL, tdR, durOf());
+        if (renderer)
+            renderer.renderAssay(sourceAssay, liveAssay);
+    }, 200);
+}
+function stopLiveProbe(owner) {
+    if (probeOwner !== owner)
+        return;
+    if (probeTimer)
+        clearInterval(probeTimer);
+    probeTimer = null;
+    probeOwner = null;
+}
 let renderer = null;
 let animFrameReq = null;
 const STRETCH_LO = 1.0;
@@ -124,6 +154,7 @@ function initAudioGraph() {
     mainAnalyser.connect(ctx.destination);
 }
 function stopStretcher() {
+    stopLiveProbe('drone');
     if (stretchNode) {
         stretchNode.port.onmessage = null;
         stretchNode.disconnect();
@@ -166,9 +197,6 @@ function togglePaulstretchPlay(play) {
     worker.postMessage({ op: 'load', sampleRate: ctx.sampleRate, channels, length: buffer.length }, channels.map(ch => ch.buffer));
     lastWindowFrames = -1;
     refreshSliderLabels();
-    const bufferSize = 4096;
-    // Live Assay accumulators for Stretched output
-    const probeChroma = new Float64Array(12);
     if (!stretchModule) {
         stretchModule = ctx.audioWorklet.addModule(new URL('./stretchWorklet.js', import.meta.url).href)
             .catch((err) => { stretchModule = null; throw err; });
@@ -185,32 +213,8 @@ function togglePaulstretchPlay(play) {
         const feed = new MessageChannel();
         worker.postMessage({ op: 'feed', port: feed.port1 }, [feed.port1]);
         node.port.postMessage({ op: 'feed', port: feed.port2 }, [feed.port2]);
-        node.port.onmessage = (e) => {
-            const msg = e.data || {};
-            if (msg.op !== 'level' || !currentBuffer)
-                return;
-            // Simple real-time RMS, peak, and chroma assay of stretched stream
-            const pk = msg.pk;
-            const rms = Math.sqrt(msg.sq / msg.frames);
-            liveAssay = {
-                peak: dbOf(pk),
-                rms: dbOf(rms),
-                crest: dbOf(pk) - dbOf(rms),
-                cent: 440,
-                flat: 0.15,
-                corr: 0.9,
-                stereo: true,
-                tempo: { bpm: Math.round(97 / readStretch()), conf: 0.8 },
-                key: sourceAssay ? sourceAssay.key : null,
-                chroma: sourceAssay ? sourceAssay.chroma : probeChroma,
-                frames: 1,
-                frameRate: ctx.sampleRate / bufferSize,
-                capped: false,
-                dur: currentBuffer.duration * readStretch()
-            };
-            if (renderer)
-                renderer.renderAssay(sourceAssay, liveAssay);
-        };
+        // The live row measures what the drone actually plays.
+        startLiveProbe('drone', node, 2, () => currentBuffer ? currentBuffer.duration * readStretch() : 0);
         node.onprocessorerror = () => {
             console.warn('[PitchClass] the stretch player stopped; press play to start it again');
         };
@@ -361,9 +365,7 @@ async function toggleMicProbe(active) {
     const micBtn = document.getElementById('mic-btn');
     const stageState = document.getElementById('stageState');
     if (!active) {
-        if (micTimer)
-            clearInterval(micTimer);
-        micTimer = null;
+        stopLiveProbe('mic');
         if (micStream) {
             micStream.getTracks().forEach(t => t.stop());
             micStream = null;
@@ -386,14 +388,7 @@ async function toggleMicProbe(active) {
         micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
         micSourceNode = ctx.createMediaStreamSource(micStream);
         micSourceNode.connect(mainAnalyser);
-        const splitter = ctx.createChannelSplitter(2);
-        micSourceNode.connect(splitter);
-        micAnalyserL = ctx.createAnalyser();
-        micAnalyserR = ctx.createAnalyser();
-        micAnalyserL.fftSize = ASSAY_N;
-        micAnalyserR.fftSize = ASSAY_N;
-        splitter.connect(micAnalyserL, 0);
-        splitter.connect(micAnalyserR, micSourceNode.channelCount > 1 ? 1 : 0);
+        startLiveProbe('mic', micSourceNode, micSourceNode.channelCount, () => 0);
         if (micBtn) {
             micBtn.textContent = '■ Stop Mic Probe';
             micBtn.classList.add('active');
@@ -401,89 +396,6 @@ async function toggleMicProbe(active) {
         if (stageState)
             stageState.textContent = 'LIVE MIC PROBE ACTIVE';
         startSpectrogramLoop();
-        const fft = new FastFourierTransform(ASSAY_N);
-        const tdL = new Float32Array(ASSAY_N);
-        const tdR = new Float32Array(ASSAY_N);
-        const mRe = new Float64Array(ASSAY_N);
-        const mIm = new Float64Array(ASSAY_N);
-        const mHan = new Float64Array(ASSAY_N);
-        const half = ASSAY_N >> 1;
-        const mHz = new Float64Array(half);
-        const mPC = new Int8Array(half);
-        const probeChroma = new Float64Array(12);
-        for (let i = 0; i < ASSAY_N; i++)
-            mHan[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / ASSAY_N);
-        for (let i = 0; i < half; i++) {
-            mHz[i] = (i * ctx.sampleRate) / ASSAY_N;
-            mPC[i] = pcOfHz(mHz[i]);
-        }
-        micTimer = setInterval(() => {
-            if (!micAnalyserL || !micAnalyserR)
-                return;
-            micAnalyserL.getFloatTimeDomainData(tdL);
-            micAnalyserR.getFloatTimeDomainData(tdR);
-            let pk = 0;
-            let sq = 0;
-            let sll = 0;
-            let srr = 0;
-            let slr = 0;
-            for (let i = 0; i < ASSAY_N; i++) {
-                const a = tdL[i];
-                const b = tdR[i];
-                const mo = (a + b) * 0.5;
-                if (Math.abs(a) > pk)
-                    pk = Math.abs(a);
-                if (Math.abs(b) > pk)
-                    pk = Math.abs(b);
-                sq += mo * mo;
-                sll += a * a;
-                srr += b * b;
-                slr += a * b;
-                mRe[i] = mo * mHan[i];
-                mIm[i] = 0;
-            }
-            const rms = Math.sqrt(sq / ASSAY_N);
-            const corr = (sll > 1e-12 && srr > 1e-12) ? slr / Math.sqrt(sll * srr) : 0;
-            const quiet = rms < 1e-5;
-            fft.transform(mRe, mIm);
-            let cn = 0;
-            let cd = 0;
-            let lg = 0;
-            for (let i = 0; i < 12; i++)
-                probeChroma[i] *= 0.94;
-            for (let k = 1; k < half; k++) {
-                const mg = Math.sqrt(mRe[k] * mRe[k] + mIm[k] * mIm[k]);
-                cn += mHz[k] * mg;
-                cd += mg;
-                lg += Math.log(mg + 1e-12);
-                if (!quiet) {
-                    const pc = mPC[k];
-                    if (pc >= 0)
-                        probeChroma[pc] += mg;
-                }
-            }
-            const am = cd / (half - 1);
-            const gm = Math.exp(lg / (half - 1));
-            liveAssay = {
-                peak: dbOf(pk),
-                rms: dbOf(rms),
-                crest: dbOf(pk) - dbOf(rms),
-                cent: cd > 0 ? cn / cd : NaN,
-                flat: am > 0 ? gm / am : NaN,
-                corr,
-                stereo: true,
-                tempo: null,
-                key: detectKey(probeChroma),
-                chroma: probeChroma,
-                frames: 1,
-                frameRate: ctx.sampleRate / ASSAY_N,
-                capped: false,
-                dur: 0,
-                silent: quiet
-            };
-            if (renderer)
-                renderer.renderAssay(sourceAssay, liveAssay);
-        }, 200);
     }
     catch (err) {
         alert(`Mic access error: ${err.message || err}`);

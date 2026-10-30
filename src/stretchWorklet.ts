@@ -2,15 +2,13 @@
 
    It plays chunks the stretch worker (stretchWorker.ts) made and does nothing
    heavier than a copy, so a slow grain costs the worker a moment and never
-   the page. It keeps QUEUE_AHEAD chunks asked for or queued, and every 4096
-   frames played it tells the page the peak and the power of what it played —
-   the numbers the page's live assay was built from when this was a
-   ScriptProcessor. An empty queue plays silence; a thrown error or a
+   the page. It keeps QUEUE_AHEAD chunks asked for or queued. It reports no
+   levels: the page's live row measures this node's output with an analyser
+   pair (liveProbe.ts), the same way it measures the mic. An empty queue plays silence; a thrown error or a
    non-finite sample plays silence rather than stopping the node.
 
    Page → node.port:   {op:'feed', port}   the worker's end of the chunk channel
-                       {op:'flush', gen}   drop what was made before `gen`
-   node.port → page:   {op:'level', pk, sq, frames} */
+                       {op:'flush', gen}   drop what was made before `gen` */
 
 declare class AudioWorkletProcessor {
     readonly port: MessagePort;
@@ -28,9 +26,6 @@ class PaulstretchPlayer extends AudioWorkletProcessor {
     private asked = 0;
     private gen = 0;
     private feed: MessagePort | null = null;
-    private pk = 0;
-    private sq = 0;
-    private counted = 0;
 
     constructor() {
         super();
@@ -89,18 +84,6 @@ class PaulstretchPlayer extends AudioWorkletProcessor {
                 }
             }
             for (let i = written; i < frames; i++) { left[i] = 0; right[i] = 0; }
-
-            for (let i = 0; i < frames; i++) {
-                const v = left[i];
-                const a = Math.abs(v);
-                if (a > this.pk) this.pk = a;
-                this.sq += v * v;
-            }
-            this.counted += frames;
-            if (this.counted >= CHUNK) {
-                this.port.postMessage({ op: 'level', pk: this.pk, sq: this.sq, frames: this.counted });
-                this.pk = 0; this.sq = 0; this.counted = 0;
-            }
         } catch (err) {
             for (let c = 0; c < out.length; c++) out[c].fill(0);
         }

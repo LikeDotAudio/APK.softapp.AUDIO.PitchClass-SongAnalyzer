@@ -28,10 +28,10 @@ AudioBuffer ──► assayEngine.analyzeAudioBuffer ──12 ms slices──►
    │
    ├─ channels (transferred copies) ──► stretchWorker (Worker) ──MessagePort──► stretchWorklet
    │                                                         4096-frame chunks     │
-   │                                                      {op:'level'} ◄───────────┘
-   │                                                      → live probe row
+   │                       AnalyserNode ×2 (L/R) ◄──────────────────────────────────┘
+   │                       ──200 ms timer──► liveProbe.measure ──► live AssayResult (probe)
    └─ channels ──► 2nd stretchWorker {op:'render', frames} ──► {op:'rendered', l, r} → WAV download
-mic ──► AnalyserNode ×2 (L/R) ──200 ms timer, FFT 2048──► live AssayResult (probe)
+mic ──► AnalyserNode ×2 (L/R) ──200 ms timer──► liveProbe.measure (FFT 2048) ──► live AssayResult (probe)
 ```
 
 ## Files
@@ -45,7 +45,8 @@ mic ──► AnalyserNode ×2 (L/R) ──200 ms timer, FFT 2048──► live 
 | `fftEngine.ts` | Radix-2 FFT |
 | `paulstretchEngine.ts` | The stretcher (`PcmSource` in, `pull()` out); used only inside the Worker |
 | `stretchWorker.ts` | Worker: `load`, `params`, `feed`, `render` ops |
-| `stretchWorklet.ts` | AudioWorklet `paulstretch-player`: copies chunks, reports `level` |
+| `stretchWorklet.ts` | AudioWorklet `paulstretch-player`: copies chunks, nothing else |
+| `liveProbe.ts` | The live row for mic and drone alike: peak, RMS, crest, correlation, centroid, flatness, decaying chroma and key from one stereo window; `tempo` null |
 | `spectrogramCanvas.ts` | Scrolling spectrogram from the main analyser |
 | `uiRenderer.ts` | Table, headline, chroma bars |
 | `exportEngine.ts` | JSON / CSV / 16-bit WAV downloads |

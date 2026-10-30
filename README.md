@@ -28,7 +28,8 @@ An independent Git repository, registered as a submodule of APK.audio at
 | `fftEngine.ts` | Radix-2 FFT |
 | `paulstretchEngine.ts` | Paulstretch: stretch 1–64×, window 0.03–2 s, smear |
 | `stretchWorker.ts` | Makes the stretched grains in a Worker, 4096 frames at a time; a second instance renders the WAV take |
-| `stretchWorklet.ts` | AudioWorklet output stage: only copies chunks; reports peak and power back for the live assay |
+| `stretchWorklet.ts` | AudioWorklet output stage: only copies chunks |
+| `liveProbe.ts` | The live probe row, measured the same way for the mic and the drone: level, correlation, centroid, flatness, chroma, key |
 | `spectrogramCanvas.ts` | The scrolling spectrogram |
 | `uiRenderer.ts` | Metrics table, headline, chroma bars |
 | `exportEngine.ts` | Downloads: JSON sidecar, CSV metrics, 16-bit PCM WAV |
@@ -59,7 +60,7 @@ An independent Git repository, registered as a submodule of APK.audio at
 * **Build**: there is no `package.json`; compile with any TypeScript (`tsc -p tsconfig.json`), which
   writes `dist/`. Commit `dist/` with the source — the page loads only `dist/`. Checked 2026-10-30:
   `tsc` 7.0.2 reproduces the committed `dist/` byte for byte.
-* **Tests**: none.
+* **Tests**: `node --test test/*.test.mjs` (against the committed `dist/`).
 * **Bus**: publishes the two retained leaves above; subscribes to nothing. mqtt.js is the shell's copy
   (`/engine/vendor/`, `/FrontEnd/vendor/`, `/APK:FrontEnd/vendor/`, `/APK:OS/vendor/`), not vendored here.
 * **Remote Repository**: https://github.com/LikeDotAudio/APK.softapp.AUDIO.PitchClass-SongAnalyzer.git (branch `main`)
@@ -85,8 +86,8 @@ The principles this app follows, and where the code shows them:
   number. — `src/chromagram.ts`, `src/tempoDetector.ts`, `src/exportEngine.ts`
 * **The bus is the only door out.** The measurement leaves on two retained topics and as files the
   user downloads; no other request is made. — `src/busLink.ts`, `src/exportEngine.ts`
-* **Where it does not hold:** the live probe's drone row fills `cent`, `flat` and `corr` with fixed
-  numbers (440, 0.15, 0.9) and its tempo as `97 / stretch` (the demo song's BPM) rather than measuring them. — `src/app.ts` (`node.port.onmessage`)
+* **The live row measures or says nothing:** mic and drone go through one `LiveProbe` on an analyser
+  pair; one window holds no beat, so its tempo is empty rather than guessed. — `src/liveProbe.ts`, `src/app.ts` (`startLiveProbe`)
 
 ---
 
