@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pitch Class and SongAnalyzer — APK.audio Probe</title>
 <link rel="icon" type="image/svg+xml" href="./icon.svg">
+<!-- The accent is the brand token (contracts/tokens/brand.json), served by the shell. -->
+<link rel="stylesheet" href="/APK:OS/vendor/apk-contracts/apk-tokens.css">
 
 <style>
 :root {
@@ -20,7 +22,7 @@
   --rose-soft: #e08fa8;
   --rose-wash: rgba(212, 113, 143, 0.15);
   --sea: #7fd4b8;
-  --accent: #00e5ff;
+  --accent: var(--apk-accent);
 }
 
 * { box-sizing: border-box; }
@@ -407,7 +409,7 @@ td.v.pend { color: var(--faint); }
 }
 
 .chip.keep { background: rgba(31, 125, 99, 0.2); color: var(--sea); border: 1px solid var(--sea); }
-.chip.shift { background: rgba(0, 229, 255, 0.2); color: var(--accent); border: 1px solid var(--accent); }
+.chip.shift { background: rgba(var(--apk-accent-rgb), 0.2); color: var(--accent); border: 1px solid var(--accent); }
 .chip.burn { background: rgba(212, 113, 143, 0.2); color: var(--rose); border: 1px solid var(--rose); }
 .chip.none { color: var(--faint); }
 
