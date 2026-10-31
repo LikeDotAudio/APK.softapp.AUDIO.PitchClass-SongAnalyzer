@@ -1,8 +1,13 @@
 /* The analyzer's door onto the bus (Soft Apps law 2: the bus is the only door out).
 
-   Owns: two RETAINED leaves under the topic display.json declares — the
-   measurement is state, not an event, so a page or engine that subscribes
-   after the song was measured still reads it.
+   Owns: two leaves under the topic display.json declares, published once per
+   finished measurement and NOT retained. The topic is in the contract's `gui`
+   family (APKContracts.Topics.parse -> kind 'gui'), whose retain class is
+   'live-event'; `Display` is not one of GUI_STATE_ROOTS, and a literal Gui/
+   publish with retain:true would mint a state root the contract does not
+   declare. A subscriber that joins later sees the next measurement; the
+   files (CSV/JSON downloads) are the record. test/topics.test.mjs holds this
+   to contracts.
 
        <topic>/chromagram   {v: 1, song, pitchClasses: {C: w, …, B: w}, weights: [12], at}
        <topic>/key_bpm      {v: 1, song, key, keyConfidence, bpm, tempoConfidence, durationSec, at}
@@ -11,8 +16,8 @@
    must not guess. bpm is rounded to 2 places, confidences to 2, durationSec to 3.
 
    ONE SPELLING of the topic: display.json's `topic`, read at boot
-   (topicsFrom). Its `dataChannels` must name the same two leaves — the tests
-   check that.
+   (topicsFrom). The two leaf names are documented here and in the README;
+   test/topics.test.mjs parses them with the contract's Topics.parse.
 
    Does not own: the broker. Broker choice, the mqtt.js load and reconnects are
    the shared softapp helper /FrontEnd/shared/apk-bus.js (window.APKBus,
@@ -70,7 +75,7 @@ export interface BusLinkDeps {
     now?: () => number;
 }
 
-/* One link: connect once, publish each finished measurement (retained). The
+/* One link: connect once, publish each finished measurement (live-event, not retained). The
    last assay is held until both the topic and the broker are known. */
 export function createBusLink(deps: BusLinkDeps) {
     let state: BusState = 'off';
@@ -89,8 +94,8 @@ export function createBusLink(deps: BusLinkDeps) {
     function flush(): void {
         if (!pending || !link || !topics || state !== 'live') return;
         const { chromagram, keyBpm } = assayPayloads(pending.assay, pending.song, deps.now ? deps.now() : Date.now());
-        link.publish(topics.chromagram, chromagram, { qos: 0, retain: true });
-        link.publish(topics.keyBpm, keyBpm, { qos: 0, retain: true });
+        link.publish(topics.chromagram, chromagram, { qos: 0, retain: false });
+        link.publish(topics.keyBpm, keyBpm, { qos: 0, retain: false });
         pending = null;
     }
 

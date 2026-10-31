@@ -25,7 +25,7 @@ file / demo / mic
 AudioBuffer ──► assayEngine.analyzeAudioBuffer ──12 ms slices──► AssayResult (source)
    │                 │ fftEngine, chromagram.detectKey, tempoDetector.detectTempo
    │                 ├──► uiRenderer.renderAssay (table, chroma bars, headline)
-   │                 └──► busLink.publishAssay ──retained──► <topic>/chromagram, <topic>/key_bpm
+   │                 └──► busLink.publishAssay ──live-event──► <topic>/chromagram, <topic>/key_bpm
    │
    ├─ channels (transferred copies) ──► stretchWorker (Worker) ──MessagePort──► stretchWorklet
    │                                                         4096-frame chunks     │
@@ -51,21 +51,21 @@ mic ──► AnalyserNode ×2 (L/R) ──200 ms timer──► liveProbe.measu
 | `spectrogramCanvas.ts` | Scrolling spectrogram from the main analyser |
 | `uiRenderer.ts` | Table, headline, chroma bars |
 | `exportEngine.ts` | JSON / CSV / 16-bit WAV downloads |
-| `busLink.ts` | The bus door: topics from `display.json`, versioned payloads, retained publish of the source assay through `window.APKBus` (`/FrontEnd/shared/apk-bus.js`) |
+| `busLink.ts` | The bus door: topics from `display.json`, versioned payloads, live-event (not retained) publish of the source assay through `window.APKBus` (`/FrontEnd/shared/apk-bus.js`) |
 | `types.ts` | `AssayResult`, `KeyResult`, `TempoResult` |
 
 `index.html` holds the markup and the CSS tokens and loads `./dist/app.js` as a module.
 `display.json` files the app in the menu (group `Scanalyzer`, sub-group `Measurement Probe`) and
-names the bus leaves in `dataChannels`.
+names the bus topic in `topic`; the two leaves are documented below, not in the manifest.
 
 ## Bus contract
 
 | Topic | Retained | Payload |
 |---|---|---|
-| `APK.audio/Gui/Display/PitchClass-SongAnalyzer/chromagram` | yes | `{v: 1, song, pitchClasses: {C…B: weight}, weights: [12], at}` |
-| `APK.audio/Gui/Display/PitchClass-SongAnalyzer/key_bpm` | yes | `{v: 1, song, key, keyConfidence, bpm, tempoConfidence, durationSec, at}` — `null` where unknown; `bpm` and confidences to 2 places, `durationSec` to 3 |
+| `APK.audio/Gui/Display/PitchClass-SongAnalyzer/chromagram` | no | `{v: 1, song, pitchClasses: {C…B: weight}, weights: [12], at}` |
+| `APK.audio/Gui/Display/PitchClass-SongAnalyzer/key_bpm` | no | `{v: 1, song, key, keyConfidence, bpm, tempoConfidence, durationSec, at}` — `null` where unknown; `bpm` and confidences to 2 places, `durationSec` to 3 |
 
 The topic is spelled once, in `display.json` `topic`; `busLink.ts` reads it at boot (`topicsFrom`)
-and `test/busLink.test.mjs` checks that `dataChannels` names the same two leaves. `v` is
+and `test/topics.test.mjs` parses both leaves with the contract bundle (`contracts/generated/web/apk-contracts.mjs`): family `gui`, retain class `live-event`, so the publish passes `retain: false` (`Display` is not a declared `GUI_STATE_ROOTS` root). `v` is
 `PAYLOAD_VERSION`: bump it on any change a consumer would notice. Broker: the shared softapp helper `/FrontEnd/shared/apk-bus.js` (WEB.Frontend-Assets) — `localStorage['oa_bus_url']`, else the OS shell's broker when framed in it, else the page's same-origin `/mqtt` on a bench host, else none.
 The app subscribes to nothing.

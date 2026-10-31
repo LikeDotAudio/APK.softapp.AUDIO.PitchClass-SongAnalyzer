@@ -33,7 +33,7 @@ export function assayPayloads(assay, song, at = Date.now()) {
         }
     };
 }
-/* One link: connect once, publish each finished measurement (retained). The
+/* One link: connect once, publish each finished measurement (live-event, not retained). The
    last assay is held until both the topic and the broker are known. */
 export function createBusLink(deps) {
     let state = 'off';
@@ -52,8 +52,8 @@ export function createBusLink(deps) {
         if (!pending || !link || !topics || state !== 'live')
             return;
         const { chromagram, keyBpm } = assayPayloads(pending.assay, pending.song, deps.now ? deps.now() : Date.now());
-        link.publish(topics.chromagram, chromagram, { qos: 0, retain: true });
-        link.publish(topics.keyBpm, keyBpm, { qos: 0, retain: true });
+        link.publish(topics.chromagram, chromagram, { qos: 0, retain: false });
+        link.publish(topics.keyBpm, keyBpm, { qos: 0, retain: false });
         pending = null;
     }
     async function connect(listener) {

@@ -1,4 +1,4 @@
-// The two retained leaves: topics from display.json (one spelling), the payload
+// The two live-event leaves: topics from display.json (one spelling), the payload
 // shape with its version, and the publish through an APKBus-shaped stub.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,10 +15,11 @@ const assay = {
   dur: 10.12345
 };
 
-test('the topic is spelled once: display.json, and its dataChannels agree', () => {
+test('the topic is spelled once: display.json', () => {
   const t = topicsFrom(manifest);
   assert.equal(t.topic, manifest.topic);
-  assert.deepEqual([...manifest.dataChannels].sort(), [t.chromagram, t.keyBpm].sort());
+  assert.deepEqual([t.chromagram, t.keyBpm], [`${manifest.topic}/chromagram`, `${manifest.topic}/key_bpm`]);
+  for (const k of ['arraysIn', 'dataOut', 'dataChannels']) assert.ok(!(k in manifest), `${k}: no walker reads it`);
   assert.doesNotMatch(src, /APK\.audio\/Gui\/Display\/PitchClass/, 'no second spelling in busLink.ts');
   assert.equal(topicsFrom({}), null);
 });
@@ -47,7 +48,7 @@ function stubBus({ connected = false, refuse = false } = {}) {
   return { published, handlers, bus: { connect: async () => (refuse ? null : link) } };
 }
 
-test('publishAssay before the broker is up: held, then sent retained on connect', async () => {
+test('publishAssay before the broker is up: held, then sent (not retained) on connect', async () => {
   const s = stubBus();
   const states = [];
   const link = createBusLink({ apkBus: () => s.bus, loadManifest: async () => manifest, now: () => 7 });
@@ -58,7 +59,7 @@ test('publishAssay before the broker is up: held, then sent retained on connect'
   assert.equal(link.state, 'live');
   assert.deepEqual(s.published.map(p => p[0]), [`${manifest.topic}/chromagram`, `${manifest.topic}/key_bpm`]);
   for (const [, payload, opts] of s.published) {
-    assert.equal(opts.retain, true);
+    assert.equal(opts.retain, false);
     assert.equal(payload.song, 'demo');
     assert.equal(payload.at, 7);
   }

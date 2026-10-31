@@ -22,7 +22,7 @@ this page says which this app keeps, where the code keeps it, and where it does 
    (`src/tempoDetector.ts:5`, `:20`, `:41`), and the CSV writes an empty cell for a `NaN`
    (`src/exportEngine.ts:25`). The bus payloads carry `null`, not a number (`src/busLink.ts`,
    `assayPayloads`).
-5. **The bus is the only door out** (Soft Apps law 2). The source assay is published retained on
+5. **The bus is the only door out** (Soft Apps law 2). The source assay is published (live-event, not retained, as the contract's `gui` family says) on
    `APK.audio/Gui/Display/PitchClass-SongAnalyzer/chromagram` and `…/key_bpm`; the only other exit
    is a file the user downloads. — `src/busLink.ts`, `src/exportEngine.ts`.
 6. **A missing broker is a status, not a failure** (law 9). No broker on a public origin, no
