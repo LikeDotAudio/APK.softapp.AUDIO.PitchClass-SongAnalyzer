@@ -26,14 +26,25 @@ this page says which this app keeps, where the code keeps it, and where it does 
    `APK.audio/Gui/Display/PitchClass-SongAnalyzer/chromagram` and `…/key_bpm`; the only other exit
    is a file the user downloads. — `src/busLink.ts`, `src/exportEngine.ts`.
 6. **A missing broker is a status, not a failure** (law 9). No broker on a public origin, no
-   mqtt.js, or a refused socket changes the `#busState` line and nothing else. — `src/busLink.ts`
-   (`connectBus`, `brokerUrl`), `src/app.ts` (DOMContentLoaded).
+   bus helper, an unreadable `display.json` or a refused socket changes the `#busState` line and
+   nothing else. — `src/busLink.ts` (`createBusLink().connect`), `src/app.ts` (DOMContentLoaded).
+8. **Broker policy is not ours.** Which broker, and the one mqtt.js, are the shared
+   `/FrontEnd/shared/apk-bus.js`; `busLink.ts` only connects and publishes. The topic is spelled
+   once, in `display.json`. — `src/busLink.ts`, `index.html`, `test/busLink.test.mjs`.
+9. **Its own FFT, by design.** `src/fftEngine.ts` is a private radix-2 FFT because the analysis runs
+   in ES modules, a module Worker and an AudioWorklet with no runtime dependency; Frontend-Assets'
+   `libControl/graphing/_dsp/dsp.js` is a window-global script those contexts cannot import. If a
+   shared DSP *module* is published, this is the one to replace.
+10. **`dist/` is what ships, and it is proven.** `npm test` rebuilds `src/` with the pinned
+   TypeScript and fails if `dist/` differs. — `scripts/check-dist.mjs`, `package-lock.json`.
 7. **Colours are tokens** (law 6). The page's palette is custom properties on `:root`
    (`--ground`, `--panel`, `--text`, `--muted`, …). — `index.html:10`.
 
 ## Broken here
 
-* **Tests cover only the live row and the key.** `test/liveProbe.test.mjs` checks `LiveProbe` and
-  `detectKey`; nothing checks the song assay (`analyzeAudioBuffer`) or the tempo detector against a fixture.
+* **Low-note chroma at 48 kHz.** The assay's 2048-point frames have 23.4 Hz bins at 48 kHz, finer
+  than a semitone only from roughly 400 Hz up, so pitch classes below that smear into neighbours
+  (an A-major scale at A3 reads C♯ major; from A5 it reads A major — `test/assay.test.mjs`). See
+  KNOWN_ISSUES.
 
 Measured against the code on 2026-10-30.

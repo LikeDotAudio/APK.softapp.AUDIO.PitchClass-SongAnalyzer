@@ -33,17 +33,17 @@ An independent Git repository, registered as a submodule of APK.audio at
 | `spectrogramCanvas.ts` | The scrolling spectrogram |
 | `uiRenderer.ts` | Metrics table, headline, chroma bars |
 | `exportEngine.ts` | Downloads: JSON sidecar, CSV metrics, 16-bit PCM WAV |
-| `busLink.ts` | The bus: one MQTT client, the source assay published retained on two leaves (below) |
+| `busLink.ts` | The bus door: the source assay published retained on two leaves (below) through the shared `/FrontEnd/shared/apk-bus.js` |
 | `types.ts` | `AssayResult`, `KeyResult`, `TempoResult` |
 
 ### Inputs and outputs
 * **In**: an audio file (`accept="audio/*"`, decoded by the browser), the microphone/line input
   (`getUserMedia`, stereo analysers), or a synthesized F♯-major test song at 97 BPM (`⚡` button).
 * **Out on the bus** (retained, after each source assay; `src/busLink.ts`):
-  * `APK.audio/Gui/Display/PitchClass-SongAnalyzer/chromagram` — `{song, pitchClasses:{C…B}, weights:[12], at}`
-  * `APK.audio/Gui/Display/PitchClass-SongAnalyzer/key_bpm` — `{song, key, keyConfidence, bpm, tempoConfidence, durationSec, at}`
+  * `APK.audio/Gui/Display/PitchClass-SongAnalyzer/chromagram` — `{v: 1, song, pitchClasses:{C…B}, weights:[12], at}`
+  * `APK.audio/Gui/Display/PitchClass-SongAnalyzer/key_bpm` — `{v: 1, song, key, keyConfidence, bpm, tempoConfidence, durationSec, at}`
 
-  The broker is `localStorage['oa_bus_url']`, else `ws(s)://<page host>:9001` on a local origin, else none
+  The topic is `display.json`'s `topic`, read at boot. The broker is chosen by the shared softapp helper `/FrontEnd/shared/apk-bus.js` (WEB.Frontend-Assets) — `localStorage['oa_bus_url']`, else the OS shell's broker when framed in it, else the page's same-origin `/mqtt` on a bench host, else none
   (the published site has no broker; the status line says `bus: unavailable`).
 * **Out as downloads**:
   * `<song>_assay_sidecar.json` — `{app, version, timestamp, songName, sourceAssay, liveProbeAssay}`
@@ -57,12 +57,12 @@ An independent Git repository, registered as a submodule of APK.audio at
   portal at `/APK:Softapps/AUDIO/AUDIO.PitchClass-SongAnalyzer/index.html`.
 * **Run**: serve the folder over HTTP (module scripts, a Worker and an AudioWorklet do not load from
   `file://`) and open `index.html`.
-* **Build**: there is no `package.json`; compile with any TypeScript (`tsc -p tsconfig.json`), which
-  writes `dist/`. Commit `dist/` with the source — the page loads only `dist/`. Checked 2026-10-30:
-  `tsc` 7.0.2 reproduces the committed `dist/` byte for byte.
-* **Tests**: `node --test test/*.test.mjs` (against the committed `dist/`).
-* **Bus**: publishes the two retained leaves above; subscribes to nothing. mqtt.js is the shell's copy
-  (`/engine/vendor/`, `/FrontEnd/vendor/`, `/APK:FrontEnd/vendor/`, `/APK:OS/vendor/`), not vendored here.
+* **Build**: `npm ci && npm run build` — `package.json` pins `typescript` 7.0.2 (locked); it writes
+  `dist/`. Commit `dist/` with the source — the page loads only `dist/`.
+* **Tests**: `npm test` — `node --test` (against the committed `dist/`) then `scripts/check-dist.mjs`,
+  which fails if `dist/` differs from a fresh build.
+* **Bus**: publishes the two retained leaves above; subscribes to nothing. Broker choice and mqtt.js are
+  the shared `/FrontEnd/shared/apk-bus.js` (`window.APKBus`), loaded by `index.html`; nothing is vendored here.
 * **Remote Repository**: https://github.com/LikeDotAudio/APK.softapp.AUDIO.PitchClass-SongAnalyzer.git (branch `main`)
 
 ---

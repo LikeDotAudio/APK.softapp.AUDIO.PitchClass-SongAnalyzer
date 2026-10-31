@@ -1,4 +1,4 @@
-// node --test test/   — runs against the committed dist/, the code the page loads.
+// node --test   — runs against the committed dist/, the code the page loads.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { LiveProbe } from '../dist/liveProbe.js';

@@ -633,6 +633,9 @@ td.v.pend { color: var(--faint); }
     </section>
   </main>
 
+  <!-- The shared softapp bus helper (WEB.Frontend-Assets): broker choice + the one vendored mqtt.js.
+       Absent (a page opened from disk, a public host without it) the analyzer runs without the bus. -->
+  <script src="/FrontEnd/shared/apk-bus.js"></script>
   <script type="module" src="./dist/app.js"></script>
 </body>
 </html>

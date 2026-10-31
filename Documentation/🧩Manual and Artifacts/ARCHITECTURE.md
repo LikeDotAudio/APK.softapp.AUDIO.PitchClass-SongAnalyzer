@@ -13,7 +13,8 @@ How to use it, and how it works inside.
    window (0.03–2 s) and smear sliders act live.
 5. Export: **💾** JSON sidecar, **📊** CSV of the measures, **🎵** 10 s WAV of the drone.
 6. On a bench with a broker, the status line reads `bus: live` and every source assay is on the bus
-   (below). Point it at another broker with `localStorage['oa_bus_url'] = 'ws://host:9001'`.
+   (below). Point it at another broker with `localStorage['oa_bus_url'] = 'ws://host:9001'` (read by
+   `/FrontEnd/shared/apk-bus.js`).
 
 ## Data flow
 
@@ -50,7 +51,7 @@ mic ──► AnalyserNode ×2 (L/R) ──200 ms timer──► liveProbe.measu
 | `spectrogramCanvas.ts` | Scrolling spectrogram from the main analyser |
 | `uiRenderer.ts` | Table, headline, chroma bars |
 | `exportEngine.ts` | JSON / CSV / 16-bit WAV downloads |
-| `busLink.ts` | MQTT client (shell's mqtt.js), retained publish of the source assay |
+| `busLink.ts` | The bus door: topics from `display.json`, versioned payloads, retained publish of the source assay through `window.APKBus` (`/FrontEnd/shared/apk-bus.js`) |
 | `types.ts` | `AssayResult`, `KeyResult`, `TempoResult` |
 
 `index.html` holds the markup and the CSS tokens and loads `./dist/app.js` as a module.
@@ -61,8 +62,10 @@ names the bus leaves in `dataChannels`.
 
 | Topic | Retained | Payload |
 |---|---|---|
-| `APK.audio/Gui/Display/PitchClass-SongAnalyzer/chromagram` | yes | `{song, pitchClasses: {C…B: weight}, weights: [12], at}` |
-| `APK.audio/Gui/Display/PitchClass-SongAnalyzer/key_bpm` | yes | `{song, key, keyConfidence, bpm, tempoConfidence, durationSec, at}` — `null` where unknown |
+| `APK.audio/Gui/Display/PitchClass-SongAnalyzer/chromagram` | yes | `{v: 1, song, pitchClasses: {C…B: weight}, weights: [12], at}` |
+| `APK.audio/Gui/Display/PitchClass-SongAnalyzer/key_bpm` | yes | `{v: 1, song, key, keyConfidence, bpm, tempoConfidence, durationSec, at}` — `null` where unknown; `bpm` and confidences to 2 places, `durationSec` to 3 |
 
-Broker: `localStorage['oa_bus_url']`, else `ws(s)://<page host>:9001` on a local origin
-(localhost, 127.0.0.1, 10.x, 192.168.x), else none. The app subscribes to nothing.
+The topic is spelled once, in `display.json` `topic`; `busLink.ts` reads it at boot (`topicsFrom`)
+and `test/busLink.test.mjs` checks that `dataChannels` names the same two leaves. `v` is
+`PAYLOAD_VERSION`: bump it on any change a consumer would notice. Broker: the shared softapp helper `/FrontEnd/shared/apk-bus.js` (WEB.Frontend-Assets) — `localStorage['oa_bus_url']`, else the OS shell's broker when framed in it, else the page's same-origin `/mqtt` on a bench host, else none.
+The app subscribes to nothing.
