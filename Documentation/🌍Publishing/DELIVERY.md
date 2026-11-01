@@ -29,3 +29,6 @@ A softapp tile in the OS Launch Pad (group Scanalyzer › Measurement Probe), ca
 - **Shared pitch detector (handoff from S02-capture)** — not applicable: this app has no pitch detector to replace. The "Autocorrelation" in `index.html` labels the BPM method (onset-flux autocorrelation, `src/tempoDetector.ts`); pitch classes come from FFT bins (`src/chromagram.ts` `pcOfHz`), not from a fundamental estimate.
 
 Tested: `npm ci && npm test` — 18/18 `node --test`, `check-dist` matches.
+
+## Releases
+- **Released `2.0.0`, tag `v2.0.0`** (2026-11-01, ROAD-3452, the owner's V2) — no SDK pin; every manifest says 2.0.0; GitHub release `v2.0.0`.
