@@ -353,14 +353,11 @@ input[type="range"]::-webkit-slider-thumb:hover {
   font-weight: 600;
 }
 
-/* Assay Table */
-table.assay-table {
-  width: 100%;
-  border-collapse: collapse;
-  margin-bottom: 24px;
-}
+/* Assay Table: an APKTable (vendor/apk-table), styled in its own look here */
+.assay-table { margin-bottom: 24px; }
+.assay-table .apk-table-scroll { border: none; }
 
-table.assay-table th {
+.assay-table table.apk-table th {
   text-align: left;
   font-size: 10px;
   font-weight: bold;
@@ -371,7 +368,7 @@ table.assay-table th {
   border-bottom: 1px solid var(--line);
 }
 
-table.assay-table td {
+.assay-table table.apk-table td {
   padding: 10px;
   border-bottom: 1px solid var(--line-soft);
   vertical-align: middle;
@@ -499,6 +496,7 @@ td.v.pend { color: var(--faint); }
   letter-spacing: 0.05em;
 }
 </style>
+  <link rel="stylesheet" href="./vendor/apk-table/apk-table.css">
 </head>
 <body>
   <header>
@@ -595,17 +593,7 @@ td.v.pend { color: var(--faint); }
       </div>
 
       <!-- Assay Metrics Table -->
-      <table class="assay-table">
-        <thead>
-          <tr>
-            <th>MEASURE</th>
-            <th>SOURCE SONG</th>
-            <th>PROBE / DRONE</th>
-            <th>FATE</th>
-          </tr>
-        </thead>
-        <tbody id="mrows"></tbody>
-      </table>
+      <div id="mrows" class="apk-table-host assay-table"></div>
 
       <!-- 12-Bin Pitch-Class Visualizer -->
       <div class="chroma-container">
@@ -638,6 +626,8 @@ td.v.pend { color: var(--faint); }
   <!-- The shared softapp bus helper (WEB.Frontend-Assets): broker choice + the one vendored mqtt.js.
        Absent (a page opened from disk, a public host without it) the analyzer runs without the bus. -->
   <script src="/FrontEnd/shared/apk-bus.js"></script>
+  <!-- THE ONE TABLE (FrontEnd/shared/apk-table.*, vendored; check.sh webshared) -->
+  <script src="./vendor/apk-table/apk-table.js"></script>
   <script type="module" src="./dist/app.js"></script>
 </body>
 </html>

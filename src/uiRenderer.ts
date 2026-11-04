@@ -13,13 +13,99 @@ export const METRICS: MetricDefinition[] = [
     { k: "key", label: "Key", note: "pitch-class profile against key templates" }
 ];
 
+/** One assay row as THE ONE TABLE draws it: text values, and the classes that colour them. */
+export interface AssayRow {
+    k: string; label: string; note: string;
+    sv: string; dv: string; srcPend: boolean; drPend: boolean;
+    fate: string; fateCls: string;
+}
+
+/** The eight rows for a source and a probe — pure, so a test asks it directly. */
+export function assayRows(source: AssayResult | null, probe: AssayResult | null): AssayRow[] {
+    const liveProbe = !!(probe && !probe.silent);
+    return METRICS.map(m => {
+        let sv = "—";
+        let dv = "—";
+        if (source) {
+            if (m.k === "peak") sv = dbTxt(source.peak);
+            else if (m.k === "rms") sv = dbTxt(source.rms);
+            else if (m.k === "crest") sv = isFinite(source.crest) ? `${source.crest.toFixed(1)} dB` : "—";
+            else if (m.k === "cent") sv = hzTxt(source.cent);
+            else if (m.k === "flat") sv = flatTxt(source.flat);
+            else if (m.k === "corr") sv = source.stereo ? signedTxt(source.corr, 2) : "mono";
+            else if (m.k === "tempo") sv = source.tempo ? `${Math.round(source.tempo.bpm)} BPM` : "none found";
+            else if (m.k === "key") sv = source.key ? source.key.name : "—";
+        }
+        if (liveProbe && probe) {
+            if (m.k === "peak") dv = dbTxt(probe.peak);
+            else if (m.k === "rms") dv = dbTxt(probe.rms);
+            else if (m.k === "crest") dv = isFinite(probe.crest) ? `${probe.crest.toFixed(1)} dB` : "—";
+            else if (m.k === "cent") dv = hzTxt(probe.cent);
+            else if (m.k === "flat") dv = flatTxt(probe.flat);
+            else if (m.k === "corr") dv = signedTxt(probe.corr, 2);
+            else if (m.k === "tempo") dv = "live";
+            else if (m.k === "key") dv = probe.key ? probe.key.name : "—";
+        }
+        // Fate Evaluation
+        let fate = "—";
+        let fateCls = "chip none";
+        if (source && liveProbe && probe) {
+            let held = true;
+            if (m.k === "crest") {
+                const diff = probe.crest - source.crest;
+                held = Math.abs(diff) < 1.5;
+                fate = held ? "HELD" : (diff < 0 ? "COMPRESSED" : "EXPANDED");
+            } else if (m.k === "cent") {
+                const ratio = probe.cent / source.cent;
+                held = ratio > 0.8 && ratio < 1.25;
+                fate = held ? "HELD" : (ratio > 1 ? "BRIGHTER" : "DARKER");
+            } else if (m.k === "key") {
+                held = !!(probe.key && source.key && (probe.key.pc === source.key.pc && probe.key.mode === source.key.mode));
+                fate = held ? "HELD" : "DRIFTED";
+            } else {
+                fate = "PROBED";
+            }
+            fateCls = held ? "chip keep" : "chip shift";
+        }
+        return { k: m.k, label: m.label, note: m.note, sv, dv, srcPend: !source, drPend: !liveProbe, fate, fateCls };
+    });
+}
+
+/* THE ONE TABLE (ROAD-3494): the assay is an APKTable (vendor/apk-table, held
+   to /FrontEnd/shared by check.sh webshared), reachable by any script as
+   APKTable.get('pitchclass-assay'). Each renderAssay() setRows() the eight rows. */
+function assayTable(host: HTMLElement): any {
+    const T = (globalThis as any).APKTable;
+    if (!T) return null;
+    const node = (tag: string, text: string, cls?: string) => {
+        const e = document.createElement(tag);
+        e.textContent = text;
+        if (cls) e.className = cls;
+        return e;
+    };
+    return T.create(host, {
+        id: 'pitchclass-assay',
+        editable: false,
+        sortable: false,
+        toolbar: false,
+        columns: [
+            { key: 'label', label: 'Measure', cellClass: () => 'm',
+              render: (v: string, r: AssayRow) => { const f = document.createElement('span'); f.appendChild(node('b', v)); f.appendChild(node('span', r.note)); return f; } },
+            { key: 'sv', label: 'Source Song', cellClass: (v: string, r: AssayRow) => 'v src' + (r.srcPend ? ' pend' : '') },
+            { key: 'dv', label: 'Probe / Drone', cellClass: (v: string, r: AssayRow) => 'v dr' + (r.drPend ? ' pend' : '') },
+            { key: 'fate', label: 'Fate', render: (v: string, r: AssayRow) => node('span', v, r.fateCls) },
+        ],
+        rows: assayRows(null, null),
+    });
+}
+
 export class UiRenderer {
     private headlineEl: HTMLElement;
     private mrowsEl: HTMLElement;
     private chromaBarsEl: HTMLElement;
     private statusEl: HTMLElement;
 
-    private metricCells: Record<string, { s: HTMLElement; d: HTMLElement; f: HTMLElement }> = {};
+    private table: any = null;
 
     constructor(
         headlineEl: HTMLElement,
@@ -36,22 +122,7 @@ export class UiRenderer {
     }
 
     private initTableAndChromagram(): void {
-        this.mrowsEl.innerHTML = '';
-        METRICS.forEach(m => {
-            const tr = document.createElement('tr');
-            tr.innerHTML = `
-                <td class="m"><b>${m.label}</b><span>${m.note}</span></td>
-                <td class="v src pend">—</td>
-                <td class="v dr pend">—</td>
-                <td><span class="chip none">—</span></td>
-            `;
-            this.mrowsEl.appendChild(tr);
-            this.metricCells[m.k] = {
-                s: tr.children[1] as HTMLElement,
-                d: tr.children[2] as HTMLElement,
-                f: (tr.children[3] as HTMLElement).firstChild as HTMLElement
-            };
-        });
+        this.table = assayTable(this.mrowsEl);
 
         this.chromaBarsEl.innerHTML = '';
         for (let i = 0; i < 12; i++) {
@@ -95,62 +166,7 @@ export class UiRenderer {
         }
 
         // Update Table Rows
-        METRICS.forEach(m => {
-            const cell = this.metricCells[m.k];
-            let sv = "—";
-            let dv = "—";
-
-            if (source) {
-                if (m.k === "peak") sv = dbTxt(source.peak);
-                else if (m.k === "rms") sv = dbTxt(source.rms);
-                else if (m.k === "crest") sv = isFinite(source.crest) ? `${source.crest.toFixed(1)} dB` : "—";
-                else if (m.k === "cent") sv = hzTxt(source.cent);
-                else if (m.k === "flat") sv = flatTxt(source.flat);
-                else if (m.k === "corr") sv = source.stereo ? signedTxt(source.corr, 2) : "mono";
-                else if (m.k === "tempo") sv = source.tempo ? `${Math.round(source.tempo.bpm)} BPM` : "none found";
-                else if (m.k === "key") sv = source.key ? source.key.name : "—";
-            }
-
-            const liveProbe = probe && !probe.silent;
-            if (liveProbe && probe) {
-                if (m.k === "peak") dv = dbTxt(probe.peak);
-                else if (m.k === "rms") dv = dbTxt(probe.rms);
-                else if (m.k === "crest") dv = isFinite(probe.crest) ? `${probe.crest.toFixed(1)} dB` : "—";
-                else if (m.k === "cent") dv = hzTxt(probe.cent);
-                else if (m.k === "flat") dv = flatTxt(probe.flat);
-                else if (m.k === "corr") dv = signedTxt(probe.corr, 2);
-                else if (m.k === "tempo") dv = "live";
-                else if (m.k === "key") dv = probe.key ? probe.key.name : "—";
-            }
-
-            cell.s.textContent = sv;
-            cell.s.classList.toggle('pend', !source);
-            cell.d.textContent = dv;
-            cell.d.classList.toggle('pend', !liveProbe);
-
-            // Fate Evaluation
-            if (source && liveProbe && probe) {
-                if (m.k === "crest") {
-                    const diff = probe.crest - source.crest;
-                    cell.f.textContent = Math.abs(diff) < 1.5 ? "HELD" : (diff < 0 ? "COMPRESSED" : "EXPANDED");
-                    cell.f.className = Math.abs(diff) < 1.5 ? "chip keep" : "chip shift";
-                } else if (m.k === "cent") {
-                    const ratio = probe.cent / source.cent;
-                    cell.f.textContent = (ratio > 0.8 && ratio < 1.25) ? "HELD" : (ratio > 1 ? "BRIGHTER" : "DARKER");
-                    cell.f.className = (ratio > 0.8 && ratio < 1.25) ? "chip keep" : "chip shift";
-                } else if (m.k === "key") {
-                    const match = probe.key && source.key && (probe.key.pc === source.key.pc && probe.key.mode === source.key.mode);
-                    cell.f.textContent = match ? "HELD" : "DRIFTED";
-                    cell.f.className = match ? "chip keep" : "chip shift";
-                } else {
-                    cell.f.textContent = "PROBED";
-                    cell.f.className = "chip keep";
-                }
-            } else {
-                cell.f.textContent = "—";
-                cell.f.className = "chip none";
-            }
-        });
+        if (this.table) this.table.setRows(assayRows(source, probe));
 
         // 12 Pitch-Class Bars Rendering
         let maxS = 0;
