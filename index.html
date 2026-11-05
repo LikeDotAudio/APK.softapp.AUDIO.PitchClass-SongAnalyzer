@@ -625,7 +625,10 @@ td.v.pend { color: var(--faint); }
 
   <!-- The shared softapp bus helper (WEB.Frontend-Assets): broker choice + the one vendored mqtt.js.
        Absent (a page opened from disk, a public host without it) the analyzer runs without the bus. -->
+  <script src="./vendor/apk-contracts/apk-contracts.global.js"></script>
   <script src="/FrontEnd/shared/apk-bus.js"></script>
+  <!-- The SDK (vendored): ? help (F1), and a failure says what happened / why / do this. -->
+  <script src="./vendor/apk-softapp/apk-softapp.js"></script>
   <!-- THE ONE TABLE (FrontEnd/shared/apk-table.*, vendored; check.sh webshared) -->
   <script src="./vendor/apk-table/apk-table.js"></script>
   <script type="module" src="./dist/app.js"></script>

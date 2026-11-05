@@ -7,6 +7,21 @@ import { SpectrogramRenderer } from './spectrogramCanvas.js';
 import { exportAssayJson, exportAssayCsv, downloadWavFile } from './exportEngine.js';
 import { connectBus, publishAssay } from './busLink.js';
 
+/* The SDK (vendor/apk-softapp, a classic script in index.html): a failure is
+   drawn as what happened / why / do this, with Retry. Absent (a checkout
+   without the vendor copy) the console still says it. */
+function showProblem(what: any, opts: Record<string, any>): void {
+    const sdk = (window as any).APKSoftapp;
+    if (!sdk || typeof sdk.showProblem !== 'function') { console.warn('[PitchClass]', opts && opts.subject, what); return; }
+    if (typeof what !== 'string') {
+        // A thrown thing → its code first, so this page's own steps (opts.fix) still go on top.
+        const p = sdk.explain(what, { subject: opts.subject });
+        opts = { ...opts, detail: opts.detail || p.detail };
+        what = p.code;
+    }
+    sdk.showProblem(what, opts);
+}
+
 let audioCtx: AudioContext | null = null;
 let currentBuffer: AudioBuffer | null = null;
 let sourceAssay: AssayResult | null = null;
@@ -96,10 +111,15 @@ function readWin(): number {
 function getAudioContext(): AudioContext {
     if (!audioCtx) {
         const AudioCtxClass = window.AudioContext || (window as any).webkitAudioContext;
+        if (!AudioCtxClass) {
+            showProblem('unsupported_browser', { subject: 'Web Audio', detail: 'this browser has no AudioContext' });
+            throw new Error('no Web Audio in this browser');
+        }
         audioCtx = new AudioCtxClass();
     }
     if (audioCtx.state === 'suspended') {
-        audioCtx.resume();
+        audioCtx.resume().catch((err) => showProblem(err, { subject: 'Web Audio',
+            fix: ['Click a button on the page once: a browser only starts audio after a click or key press.'] }));
     }
     return audioCtx;
 }
@@ -241,12 +261,17 @@ function togglePaulstretchPlay(play?: boolean): void {
         // The live row measures what the drone actually plays.
         startLiveProbe('drone', node, 2, () => currentBuffer ? currentBuffer.duration * readStretch() : 0);
         node.onprocessorerror = () => {
-            console.warn('[PitchClass] the stretch player stopped; press play to start it again');
+            togglePaulstretchPlay(false);
+            showProblem('script_error', { subject: 'Stretched drone', detail: 'the stretch player (AudioWorklet) stopped',
+                fix: ['Press Retry (or ▶ Play) to start the drone again; a smaller Stretch or Window is lighter on the CPU.'],
+                onRetry: () => togglePaulstretchPlay(true) });
         };
         node.connect(mainGain!);
     }).catch((err) => {
-        console.warn('[PitchClass] the stretch player could not load', err);
         if (stretchWorker === worker) togglePaulstretchPlay(false);
+        showProblem(err, { subject: 'Stretched drone', detail: 'dist/stretchWorklet.js could not load: ' + String(err && err.message || err),
+            fix: ['Reload the page; if it persists the served dist/ is incomplete (rebuild: npm run build).'],
+            onRetry: () => togglePaulstretchPlay(true) });
     });
 
     isStretcherPlaying = true;
@@ -267,6 +292,12 @@ function processAudioFile(file: File) {
     if (renderer) renderer.updateStatus("reading file…");
 
     const reader = new FileReader();
+    reader.onerror = () => {
+        if (renderer) renderer.updateStatus('error: the file could not be read');
+        showProblem('file_unreadable', { subject: file.name, detail: String(reader.error && reader.error.message || 'FileReader failed'),
+            fix: ['Check the file is still where it was (not on an unplugged drive) and open it again.'],
+            onRetry: () => processAudioFile(file) });
+    };
     reader.onload = async (e) => {
         if (!e.target?.result) return;
         try {
@@ -283,6 +314,11 @@ function processAudioFile(file: File) {
             runAssayOnBuffer(buf);
         } catch (err: any) {
             if (renderer) renderer.updateStatus(`error: ${err.message || 'decode failed'}`);
+            showProblem('file_unreadable', { subject: file.name,
+                detail: 'the browser could not decode it as audio: ' + String(err && err.message || err),
+                fix: ['Use a WAV, MP3, FLAC, OGG or M4A/AAC file the browser can play (a video, a MIDI or a DRM-locked file will not decode).',
+                    'Or press ⚡ Test Synthesized F# Major Song to check the analyzer itself.'],
+                onRetry: () => processAudioFile(file) });
         }
     };
     reader.readAsArrayBuffer(file);
@@ -382,8 +418,11 @@ function exportWavTake(): void {
         done();
     };
     worker.onerror = (err) => {
-        console.warn('[PitchClass] the WAV take could not be rendered', err);
         done();
+        showProblem('save_failed', { subject: `${song}_paulstretch_drone.wav`,
+            detail: 'the WAV take could not be rendered: ' + String(err && (err as ErrorEvent).message || err),
+            fix: ['Press Retry; if it fails again, reload the page and load the song once more.'],
+            onRetry: exportWavTake });
     };
 
     const channels: Float32Array[] = [];
@@ -421,6 +460,12 @@ async function toggleMicProbe(active: boolean) {
     try {
         if (isStretcherPlaying) togglePaulstretchPlay(false);
 
+        if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+            showProblem('unsupported_browser', { subject: 'Microphone',
+                detail: 'no navigator.mediaDevices.getUserMedia here',
+                fix: ['The microphone works only on https:// or http://localhost; open the analyzer from the bench (or localhost), not a plain http:// address or a file.'] });
+            return;
+        }
         micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
         micSourceNode = ctx.createMediaStreamSource(micStream);
 
@@ -436,7 +481,11 @@ async function toggleMicProbe(active: boolean) {
         startSpectrogramLoop();
 
     } catch (err: any) {
-        alert(`Mic access error: ${err.message || err}`);
+        if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
+        showProblem(err, { subject: 'Microphone',
+            fix: ['Allow the microphone for this page (the icon at the left of the address bar), then press Retry.',
+                'If another app (a DAW, a call) holds the input, close it; check the input is plugged in and chosen in the system sound settings.'],
+            onRetry: () => toggleMicProbe(true) });
     }
 }
 
@@ -449,6 +498,33 @@ document.addEventListener('DOMContentLoaded', () => {
     if (headlineEl && mrowsEl && chromaBarsEl && statusEl) {
         renderer = new UiRenderer(headlineEl, mrowsEl, chromaBarsEl, statusEl);
     }
+
+    const sdk = (window as any).APKSoftapp;
+    if (sdk && typeof sdk.describe === 'function') sdk.describe({
+        name: 'Pitch Class and SongAnalyzer',
+        does: 'Measures a song in the browser: 12-bin chromagram, key, tempo, spectral and stereo metrics; plays a Paulstretch drone of it and compares a live mic/line probe.',
+        inputs: [
+            { name: 'Song file', from: 'drop it on the drop zone or click to choose (any audio file the browser decodes)', kind: 'audio' },
+            { name: 'Mic / line', from: 'the browser microphone (asks permission)', kind: 'audio' },
+            { name: 'Test song', from: '⚡ Test Synthesized F# Major Song: a 3 s F# major triad at 97 BPM made on the page', kind: 'audio' },
+            { name: 'display.json', from: 'beside index.html: the bus topic' },
+        ],
+        outputs: [
+            { name: 'Assay', to: 'the headline, metric rows and chromagram bars' },
+            { name: 'Stretched drone', to: 'your speakers, with the spectrogram', kind: 'audio' },
+            { name: 'Chromagram', to: 'bus: <display.json topic>/chromagram, once per measured song (not retained)', kind: 'bus' },
+            { name: 'Key and BPM', to: 'bus: <display.json topic>/key_bpm, once per measured song (not retained)', kind: 'bus' },
+            { name: 'Sidecar / metrics / take', to: 'downloads: .json, .csv and a 10 s .wav of the drone' },
+        ],
+        controls: [
+            { name: 'Mic / Line Probe', how: '🎙️ start/stop; the live row measures what it hears' },
+            { name: 'Stretch, Smear, Window', how: 'the three drone sliders' },
+            { name: 'Play Stretched Drone', how: '▶ / ■ (enabled once a song is loaded)' },
+            { name: 'Gain', how: 'the drone output slider' },
+            { name: 'Export', how: '💾 .json sidecar, 📊 .csv metrics, 🎵 .wav take' },
+        ],
+        problems: ['file_unreadable', 'permission_denied', 'device_busy', 'unsupported_browser', 'save_failed'],
+    });
 
     const busEl = document.getElementById('busState');
     connectBus((state, why) => {
