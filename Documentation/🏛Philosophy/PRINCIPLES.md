@@ -28,6 +28,8 @@ this page says which this app keeps, where the code keeps it, and where it does 
 6. **A missing broker is a status, not a failure** (law 9). No broker on a public origin, no
    bus helper, an unreadable `display.json` or a refused socket changes the `#busState` line and
    nothing else. — `src/busLink.ts` (`createBusLink().connect`), `src/app.ts` (DOMContentLoaded).
+7. **Colours are tokens** (law 6). The page's palette is custom properties on `:root`
+   (`--ground`, `--panel`, `--text`, `--muted`, …). — `index.html:10`.
 8. **Broker policy is not ours.** Which broker, and the one mqtt.js, are the shared
    `/FrontEnd/shared/apk-bus.js`; `busLink.ts` only connects and publishes. The topic is spelled
    once, in `display.json`. — `src/busLink.ts`, `index.html`, `test/busLink.test.mjs`.
@@ -37,10 +39,12 @@ this page says which this app keeps, where the code keeps it, and where it does 
    shared DSP *module* is published, this is the one to replace.
 10. **`dist/` is what ships, and it is proven.** `npm test` rebuilds `src/` with the pinned
    TypeScript and fails if `dist/` differs. — `scripts/check-dist.mjs`, `package-lock.json`.
-7. **Colours are tokens** (law 6). The page's palette is custom properties on `:root`
-   (`--ground`, `--panel`, `--text`, `--muted`, …). — `index.html:10`.
-
 ## Broken here
+
+* **The metric table is hidden.** `#mrows` has class `apk-table-host`, which `vendor/apk-table/apk-table.css:62`
+  sets to `display: none`. Seen in headless Chrome on 2026-12-24.
+* **The mic probe is audible.** `micSourceNode.connect(mainAnalyser)` (`src/app.ts:472`) reaches the speakers,
+  because `mainAnalyser` feeds `ctx.destination`.
 
 * **Low-note chroma at 48 kHz.** The assay's 2048-point frames have 23.4 Hz bins at 48 kHz, finer
   than a semitone only from roughly 400 Hz up, so pitch classes below that smear into neighbours

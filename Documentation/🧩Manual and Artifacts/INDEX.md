@@ -9,5 +9,6 @@ How to use it and how it is built.
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Architecture — AUDIO.PitchClass-SongAnalyzer |
 | [INTERFACES.md](INTERFACES.md) | APK.softapp.AUDIO.PitchClass-SongAnalyzer — interfaces and deployment |
+| [MANUAL.md](MANUAL.md) | Pitch Class and SongAnalyzer — user manual |
 | [SMOKE.md](SMOKE.md) | Smoke test — AUDIO.PitchClass-SongAnalyzer |
 <!-- /wiki:index -->
