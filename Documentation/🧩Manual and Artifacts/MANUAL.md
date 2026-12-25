@@ -47,7 +47,7 @@ Export:
 
 The spectrogram and the three drone sliders are at the top. The assay panel is at the bottom. Pink bars show the pitch classes of the song. Green lines show the pitch classes of the drone or the microphone.
 
-The test song is an F sharp major chord at 97 BPM. The app reads it as F sharp major, 97 BPM. The screenshot was made without a broker.
+The test song is an F sharp major chord at 97 BPM. The app reads it as F sharp major, 97 BPM. The screenshot shows the app without a broker.
 
 ## Troubleshooting
 | Problem | Cause | Action |
